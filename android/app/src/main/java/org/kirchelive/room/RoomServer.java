@@ -79,7 +79,6 @@ final class RoomServer extends NanoHTTPD {
             case "" -> asset("index.html", "text/html; charset=utf-8");
             case "guest.js" -> asset("guest.js", "text/javascript; charset=utf-8");
             case "guest.css" -> asset("guest.css", "text/css; charset=utf-8");
-            case "google-translate.png" -> asset("google-translate.png", "image/png");
             case "state" -> newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", snapshot);
             default -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Nicht gefunden");
         });

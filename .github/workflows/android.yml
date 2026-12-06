@@ -26,14 +26,12 @@ jobs:
         with:
           packages: 'platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: false
-      - run: ./prepare-model.sh
+      - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
         working-directory: android
-      - run: ./gradlew --no-daemon :app:assembleDebug
-        working-directory: android
-      - name: Verify APK and bundled speech model
+      - name: Verify APK and guest assets
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk
-          unzip -t android/app/build/outputs/apk/debug/app-debug.apk 'assets/vosk-model-small-de-0.15/*' 'assets/guest/*'
+          unzip -t android/app/build/outputs/apk/debug/app-debug.apk 'assets/guest/*'
           cp android/app/build/outputs/apk/debug/app-debug.apk kirche-live-android.apk
       - uses: actions/upload-artifact@v4
         with:

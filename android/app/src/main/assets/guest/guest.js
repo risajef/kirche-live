@@ -95,7 +95,7 @@ function updateCaptions() {
 function join(targets) {
   const enabled = Object.entries(targets);
   const preferred = navigator.languages.map(item => item.toLowerCase().split('-')[0]);
-  language.replaceChildren(...enabled.map(([code, label]) => new Option(label, code)), new Option('Deutsch · Original', 'de'));
+  language.replaceChildren(...enabled.map(([code, label]) => new Option(label, code)), new Option('Deutsch · Transkript', 'de'));
   language.value = preferred.find(code => Object.hasOwn(targets, code)) || enabled[0][0];
   language.disabled = false;
 }

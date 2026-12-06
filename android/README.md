@@ -1,17 +1,20 @@
 # Kirche Live für Android
 
-Das Gastgeber-Handy nimmt Deutsch auf und übersetzt lokal. Vosk verarbeitet das Mikrofon, Google ML Kit übersetzt den erkannten Text mit den Offline-Modellen von Google Translate. Für diese Verarbeitung brauchst du weder API-Schlüssel noch ein kostenpflichtiges Kontingent. Das deutsche Vosk-Modell steckt in der APK. ML Kit lädt die Modelle für die gewählten Zielsprachen beim ersten Raumstart herunter und speichert sie auf dem Gastgeber-Handy. Mit installierten Modellen reicht für den Betrieb das gemeinsame WLAN, auch ohne Internetzugang. [Vosk-Modell und Lizenz](https://alphacephei.com/vosk/models) · [ML Kit für Android](https://developers.google.com/ml-kit/language/translation/android) · [Google Translate](https://translate.google.com/)
+Das Android-Handy in der Tischmitte erfasst **Schweizerdeutsch**. Suisse Speech transkribiert die Mundart zu hochdeutschem Text. Azure Translator übersetzt diesen online, standardmässig nach **Französisch, Ukrainisch und Englisch**. Gäste öffnen den Raum im gemeinsamen WLAN per QR-Code und hören den Text mit der lokalen Stimme ihres eigenen Geräts über Kopfhörer. [Suisse Speech für Schweizerdeutsch](https://suisse-speech.ch/docs/speech-to-text/) · [Azure Translator](https://learn.microsoft.com/de-de/azure/ai-services/translator/text-translation/overview)
 
 ## Als Gastgeber starten
 
-1. Lade im letzten erfolgreichen [Android-Build in GitHub Actions](https://github.com/risajef/kirche-live/actions/workflows/android.yml) das Artefakt **kirche-live-android** herunter. Entpacke es und installiere `kirche-live-android.apk` auf dem Gastgeber-Handy. Die APK ist für Android 8 oder neuer erstellt und mit einem Debug-Schlüssel für den Probelauf signiert.
-2. Verbinde alle Geräte mit demselben WLAN. Das WLAN braucht IPv4 und muss direkte Verbindungen zwischen Geräten zulassen. Wenn ein Gästenetz Verbindungen zwischen Teilnehmern blockiert, benötigt ihr ein anderes gemeinsames WLAN.
-3. Öffne die App, wähle eine bis drei Zielsprachen und tippe auf **Raum starten**. Erlaube den Mikrofonzugriff. Plane beim ersten Start Internetzugang und Zeit für den Modelldownload ein. Lass die App im Vordergrund. Sie hält das Display wach und beendet den Raum, wenn du sie verlässt.
-4. Zeige den QR-Code. Gäste öffnen ihn im Browser, schliessen Kopfhörer an, wählen ihre Sprache und tippen auf **Vorlesen einschalten**. Jedes Gerät spricht mit seiner lokal installierten Stimme. Ist im Browser keine lokale Stimme verfügbar, bleiben die Untertitel sichtbar. Installiere bei Bedarf die Stimme vorher in den Geräteeinstellungen.
+1. Lade im letzten erfolgreichen [Android-Build in GitHub Actions](https://github.com/risajef/kirche-live/actions/workflows/android.yml) das Artefakt **kirche-live-android** herunter. Entpacke es und installiere `kirche-live-android.apk` auf dem Gastgeber-Handy. Die Test-APK ist für Android 8 oder neuer gebaut und mit einem Debug-Schlüssel signiert. Wenn eine frühere Testversion wegen einer anderen Signatur nicht aktualisiert werden kann, deinstalliere diese vor der Installation.
+2. Erstelle einen Live-API-Schlüssel bei Suisse Speech und einen Schlüssel für **Azure Translator F0**. Trage beide in der Android-App ein. Nutzt du eine regionale Azure-Translator-Ressource, trage auch ihre Region ein, etwa `westeurope`. Die App hält die Schlüssel im Gastgeberprozess. [Suisse-Speech-Schlüssel](https://suisse-speech.ch/docs/authentication/) · [Azure Translator einrichten](https://learn.microsoft.com/de-de/azure/ai-services/translator/text-translation/quickstart/rest-api)
+3. Verbinde alle Geräte mit demselben WLAN. Das Gastgeber-Handy benötigt Internetzugang für beide APIs. Das WLAN muss IPv4 und direkte Verbindungen zwischen Geräten zulassen. Ein Gästenetz mit Teilnehmerisolation eignet sich dafür nicht.
+4. Wähle bis zu drei Zielsprachen und tippe auf **Raum starten**. Erlaube den Mikrofonzugriff und lass die App geöffnet. Sie hält das Display wach und beendet den Raum, wenn du sie verlässt.
+5. Gäste scannen den QR-Code, schliessen Kopfhörer an und tippen nach der Sprachwahl auf **Vorlesen einschalten**. Bei fehlender lokaler Stimme bleiben die Untertitel sichtbar. Deutsch ist als Transkript verfügbar. Spanisch, Arabisch und Polnisch stehen zusätzlich zur Wahl.
 
-Die erste Version bietet als Zielsprachen Englisch, Französisch, Spanisch, Ukrainisch, Arabisch und Polnisch. Deutsch ist zusätzlich als Original verfügbar. Vosk erkennt deutsche Sprache in Abschnitten. Kurze Pausen zwischen Sätzen helfen. Die Qualität bei Schweizerdeutsch, Abstand zum Mikrofon oder gleichzeitig sprechenden Personen sollte im Raum geprüft werden.
+## Kosten und Daten
 
-Die App sendet Text und Übersetzungen an Gäste im lokalen WLAN. Sie spielt selbst keine Übersetzung ab und verschickt keine Audiodaten an Gäste. Der zufällige Raumlink ist der Zugang zum Raum. Nutze für sensible Gespräche ein privates WLAN, da die lokale Verbindung per HTTP läuft. Die letzten 20 Texte liegen im Arbeitsspeicher und werden beim Beenden verworfen.
+Suisse Speech bietet Neukunden einmaliges Startguthaben. Danach kostet die Echtzeit-Transkription laut aktueller Preisliste CHF 2.20 pro gesendete Audiostunde (exkl. MWST). Ein Sandbox-Schlüssel (`sv_test_…`) liefert synthetische Beispieltexte. Für die Prüfung mit echter Mundart brauchst du einen Live-Schlüssel. Suisse Speech zählt die gesendeten Audiosekunden, einschliesslich Pausen. Azure Translator F0 enthält bis zu zwei Millionen Zeichen pro Monat. Der Text zählt je gewählter Zielsprache. Die Wiedergabe auf den Gäste-Handys verursacht keine Sprachausgabe-API-Kosten. [Suisse-Speech-Preise](https://suisse-speech.ch/de/pricing/) · [Azure-Translator-Tarife](https://azure.microsoft.com/de-de/pricing/details/translator/)
+
+Das Gastgeber-Handy überträgt Audio an Suisse Speech und den erkannten Text an Azure Translator. Gäste erhalten Text und Übersetzungen über HTTP im lokalen WLAN. Der zufällige Raumlink dient als Zugang. Nutze für sensible Gespräche ein privates WLAN. Das Gastgeber-Handy hält bis zu 20 Abschnitte im Arbeitsspeicher und verwirft sie beim Beenden.
 
 ## APK bauen
 
@@ -19,8 +22,7 @@ Mit JDK 17 und Android SDK 35 auf Linux oder in GitHub Actions:
 
 ```sh
 cd android
-./prepare-model.sh
-./gradlew :app:assembleDebug
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
-Das APK liegt unter `app/build/outputs/apk/debug/app-debug.apk`. Der Workflow prüft Signatur, Gastoberfläche und mitgeliefertes Vosk-Modell. Der Modelldownload ist in `prepare-model.sh` per SHA-256 fixiert.
+Die APK liegt unter `app/build/outputs/apk/debug/app-debug.apk`. Die Tests simulieren den Schweizerdeutsch-Audiostream und die Übersetzungsantworten. Der Workflow prüft zusätzlich die Signatur und die Gastoberfläche in der APK.

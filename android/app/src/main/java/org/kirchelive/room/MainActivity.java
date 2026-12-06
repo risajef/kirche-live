@@ -14,50 +14,36 @@ import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
+import android.text.method.PasswordTransformationMethod;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import com.google.android.gms.tasks.Task;
-import com.google.android.gms.tasks.Tasks;
-import com.google.mlkit.common.model.DownloadConditions;
-import com.google.mlkit.nl.translate.Translation;
-import com.google.mlkit.nl.translate.Translator;
-import com.google.mlkit.nl.translate.TranslatorOptions;
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.qrcode.QRCodeWriter;
-
-import org.json.JSONException;
-import org.json.JSONObject;
-import org.vosk.Model;
-import org.vosk.Recognizer;
-import org.vosk.android.RecognitionListener;
-import org.vosk.android.SpeechService;
-import org.vosk.android.StorageService;
 
 import java.io.IOException;
 import java.net.Inet4Address;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import okhttp3.Call;
+import okhttp3.WebSocket;
 
 public final class MainActivity extends Activity {
     private static final int INK = Color.rgb(36, 70, 59);
     private static final int PAPER = Color.rgb(245, 243, 238);
-    private static final String MODEL = "vosk-model-small-de-0.15";
-    private static final int SAMPLE_RATE = 16_000;
     private static final int PERMISSION_REQUEST = 1;
     private static final int MAX_TARGETS = 3;
     private final Map<String, CheckBox> choices = new LinkedHashMap<>();
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final OnlineServices online = new OnlineServices();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView status;
     private TextView link;
@@ -65,20 +51,25 @@ public final class MainActivity extends Activity {
     private ImageView qr;
     private Button start;
     private Button stop;
-    private Model model;
+    private EditText speechKey;
+    private EditText translationKey;
+    private EditText translationRegion;
     private Session session;
 
     private static final class Session {
         final Map<String, String> languages;
-        final Map<String, Translator> translators = new LinkedHashMap<>();
         final ArrayDeque<String> pending = new ArrayDeque<>();
+        final String translationKey;
+        final String translationRegion;
         RoomServer room;
-        Recognizer recognizer;
-        SpeechService microphone;
-        boolean translating;
+        WebSocket socket;
+        OnlineMicrophone microphone;
+        Call translation;
 
-        Session(Map<String, String> languages) {
+        Session(Map<String, String> languages, String translationKey, String translationRegion) {
             this.languages = languages;
+            this.translationKey = translationKey;
+            this.translationRegion = translationRegion;
         }
     }
 
@@ -104,13 +95,17 @@ public final class MainActivity extends Activity {
         TextView title = text("Kirche Live", 38);
         title.setTypeface(Typeface.SERIF);
         layout.addView(title);
-        layout.addView(text("Tischdolmetscher · Mikrofon auf Deutsch", 17));
+        layout.addView(text("Tischdolmetscher · Schweizerdeutsch", 17));
+        addGap(layout, 16);
+        speechKey = addSetting(layout, "Suisse Speech API-Schlüssel", true);
+        translationKey = addSetting(layout, "Azure Translator API-Schlüssel", true);
+        translationRegion = addSetting(layout, "Azure-Region bei regionaler Ressource", false);
         addGap(layout, 16);
         layout.addView(text("Zielsprachen auswählen (bis zu drei)", 17));
         addLanguage(layout, "en", "English", true);
         addLanguage(layout, "fr", "Français", true);
+        addLanguage(layout, "uk", "Українська", true);
         addLanguage(layout, "es", "Español", false);
-        addLanguage(layout, "uk", "Українська", false);
         addLanguage(layout, "ar", "العربية", false);
         addLanguage(layout, "pl", "Polski", false);
         addGap(layout, 12);
@@ -123,7 +118,7 @@ public final class MainActivity extends Activity {
         stop.setVisibility(View.GONE);
         stop.setOnClickListener(view -> stopSession("Raum beendet."));
         layout.addView(stop);
-        status = text("Verbinde das Android-Handy und die Gäste mit demselben WLAN.", 16);
+        status = text("Verbinde das Gastgeber-Handy und die Gäste mit demselben WLAN. Das Gastgeber-Handy braucht Internet.", 16);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         layout.addView(status);
         qr = new ImageView(this);
@@ -137,6 +132,18 @@ public final class MainActivity extends Activity {
         layout.addView(link);
         transcript = text("", 18);
         layout.addView(transcript);
+    }
+
+    private EditText addSetting(LinearLayout layout, String label, boolean secret) {
+        EditText field = new EditText(this);
+        field.setSingleLine();
+        field.setHint(label);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+        if (secret) field.setTransformationMethod(PasswordTransformationMethod.getInstance());
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        layout.addView(field);
+        return field;
     }
 
     private void addLanguage(LinearLayout layout, String code, String label, boolean selected) {
@@ -212,85 +219,67 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        Session current = new Session(targets);
-        session = current;
-        setBusy(true);
-        status.setText("Sprachmodelle werden vorbereitet. Der erste Download braucht Internet.");
-        ArrayList<Task<Void>> downloads = new ArrayList<>();
-        try {
-            DownloadConditions conditions = new DownloadConditions.Builder().requireWifi().build();
-            for (String code : targets.keySet()) {
-                Translator translator = Translation.getClient(new TranslatorOptions.Builder()
-                        .setSourceLanguage("de").setTargetLanguage(code).build());
-                current.translators.put(code, translator);
-                downloads.add(translator.downloadModelIfNeeded(conditions));
-            }
-        } catch (RuntimeException error) {
-            stopSession("Die Übersetzungsmodelle konnten nicht gestartet werden.");
+        String stt = speechKey.getText().toString().trim();
+        String translator = translationKey.getText().toString().trim();
+        String region = translationRegion.getText().toString().trim();
+        if (!stt.matches("[!-~]+") || !translator.matches("[!-~]+")
+                || (!region.isEmpty() && !region.matches("[A-Za-z0-9-]+"))) {
+            status.setText("Trage beide API-Schlüssel und bei Bedarf die Azure-Region ein.");
             return;
         }
-        Tasks.whenAll(downloads).addOnCompleteListener(task -> {
-            if (session != current) return;
-            if (!task.isSuccessful()) {
-                stopSession("Die Sprachmodelle konnten nicht geladen werden. Prüfe WLAN, Internet und freien Speicher.");
-                return;
-            }
-            if (model == null) loadSpeechModel(current);
-            else openRoom(current);
-        });
+
+        Session current = new Session(targets, translator, region);
+        session = current;
+        setBusy(true);
+        status.setText("Verbindung zu Suisse Speech wird aufgebaut …");
+        try {
+            current.socket = online.speech(stt, new OnlineServices.SpeechEvents() {
+                @Override public void ready() {
+                    handler.post(() -> {
+                        if (session == current && current.room == null) openRoom(current, stt.startsWith("sv_test_"));
+                    });
+                }
+
+                @Override public void transcript(String text) {
+                    handler.post(() -> onSpeech(current, text));
+                }
+
+                @Override public void failed(String issue) {
+                    handler.post(() -> {
+                        if (session == current) stopSession(issue);
+                    });
+                }
+            });
+        } catch (RuntimeException error) {
+            stopSession("Suisse Speech konnte nicht verbunden werden.");
+            return;
+        }
+        handler.postDelayed(() -> {
+            if (session == current && current.room == null) stopSession("Suisse Speech hat nicht rechtzeitig geantwortet.");
+        }, 20_000);
     }
 
-    private void loadSpeechModel(Session current) {
-        status.setText("Deutsches Sprachmodell wird geladen …");
-        Context context = getApplicationContext();
-        worker.execute(() -> {
-            try {
-                Model loaded = new Model(StorageService.sync(context, MODEL, "stt"));
-                handler.post(() -> {
-                    if (session != current) {
-                        loaded.close();
-                        return;
-                    }
-                    model = loaded;
-                    openRoom(current);
-                });
-            } catch (IOException | RuntimeException error) {
-                handler.post(() -> {
-                    if (session == current) stopSession("Das deutsche Sprachmodell konnte nicht geladen werden. Prüfe den freien Speicher.");
-                });
-            }
-        });
-    }
-
-    private void openRoom(Session current) {
+    private void openRoom(Session current, boolean sandbox) {
         String address = wifiAddress();
         if (address == null) {
             stopSession("Die WLAN-Verbindung ist unterbrochen.");
             return;
         }
         try {
-            current.recognizer = new Recognizer(model, SAMPLE_RATE);
-            current.recognizer.setEndpointerDelays(5.0f, 0.65f, 9.0f);
-            current.microphone = new SpeechService(current.recognizer, SAMPLE_RATE);
             current.room = new RoomServer(getAssets(), address, current.languages);
             current.room.start(2500, true);
             String url = current.room.joinUrl();
             qr.setImageBitmap(qrFor(url));
             qr.setVisibility(View.VISIBLE);
+            qr.requestRectangleOnScreen(new android.graphics.Rect(0, 0, qr.getWidth(), dp(240)), false);
             link.setText(url);
             transcript.setText("");
-            status.setText("Der Raum hört zu. Gäste scannen den QR-Code und verwenden Kopfhörer.");
-            current.microphone.startListening(new RecognitionListener() {
-                @Override public void onPartialResult(String json) {}
-                @Override public void onResult(String json) { onSpeech(current, json); }
-                @Override public void onFinalResult(String json) { onSpeech(current, json); }
-                @Override public void onTimeout() {
-                    if (session == current) stopSession("Die Mikrofonaufnahme wurde unterbrochen.");
-                }
-                @Override public void onError(Exception error) {
-                    if (session == current) stopSession("Das Mikrofon konnte nicht geöffnet werden.");
-                }
-            });
+            status.setText(sandbox
+                    ? "Suisse-Speech-Sandbox aktiv. Die Gäste erhalten synthetische Beispieltexte."
+                    : "Der Raum hört zu. Gäste scannen den QR-Code und verwenden Kopfhörer.");
+            current.microphone = new OnlineMicrophone(current.socket, issue -> handler.post(() -> {
+                if (session == current) stopSession(issue);
+            }));
         } catch (Exception error) {
             stopSession("Raum oder Mikrofon konnte nicht gestartet werden. Prüfe WLAN und Mikrofonzugriff.");
         }
@@ -308,48 +297,37 @@ public final class MainActivity extends Activity {
         return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888);
     }
 
-    private void onSpeech(Session current, String json) {
+    private void onSpeech(Session current, String text) {
         if (session != current || current.room == null) return;
-        try {
-            String text = new JSONObject(json).optString("text").trim();
-            if (text.isEmpty()) return;
-            transcript.setText(text);
-            if (current.pending.size() >= 6) {
-                current.pending.removeFirst();
-                status.setText("Übersetzung ist ausgelastet. Ein Abschnitt wurde übersprungen.");
-            }
-            current.pending.addLast(text);
-            translateNext(current);
-        } catch (JSONException ignored) {
-            status.setText("Ein Audioabschnitt konnte nicht erkannt werden.");
+        transcript.setText(text);
+        if (current.pending.size() >= 6) {
+            current.pending.removeFirst();
+            status.setText("Übersetzung ist ausgelastet. Ein Abschnitt wurde übersprungen.");
         }
+        current.pending.addLast(text);
+        translateNext(current);
     }
 
     private void translateNext(Session current) {
-        if (current.translating || current.pending.isEmpty()) return;
-        current.translating = true;
+        if (current.translation != null || current.pending.isEmpty()) return;
         String text = current.pending.removeFirst();
-        Map<String, Task<String>> translations = new LinkedHashMap<>();
-        current.translators.forEach((code, translator) -> translations.put(code, translator.translate(text)));
-        Tasks.whenAllComplete(translations.values()).addOnCompleteListener(task -> {
-            if (session != current) return;
-            Map<String, String> result = new LinkedHashMap<>();
-            translations.forEach((code, translation) -> {
-                if (translation.isSuccessful()) result.put(code, translation.getResult());
-            });
-            if (result.size() < translations.size()) {
-                status.setText("Eine Übersetzung fehlt. Gäste können den Originaltext sehen.");
-            }
-            current.room.publish(text, result);
-            current.translating = false;
-            translateNext(current);
-        });
+        current.translation = online.translate(current.translationKey, current.translationRegion,
+                text, current.languages.keySet(), (result, issue) -> handler.post(() -> {
+                    if (session != current) return;
+                    if (!issue.isEmpty()) status.setText(issue + " Gäste können den Originaltext sehen.");
+                    current.room.publish(text, result);
+                    current.translation = null;
+                    translateNext(current);
+                }));
     }
 
     private void setBusy(boolean busy) {
         start.setVisibility(busy ? View.GONE : View.VISIBLE);
         stop.setVisibility(busy ? View.VISIBLE : View.GONE);
         choices.values().forEach(box -> box.setEnabled(!busy));
+        speechKey.setEnabled(!busy);
+        translationKey.setEnabled(!busy);
+        translationRegion.setEnabled(!busy);
         if (busy) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -358,12 +336,9 @@ public final class MainActivity extends Activity {
         Session current = session;
         session = null;
         if (current != null) {
-            if (current.microphone != null) {
-                current.microphone.cancel();
-                current.microphone.shutdown();
-            }
-            if (current.recognizer != null) current.recognizer.close();
-            current.translators.values().forEach(Translator::close);
+            if (current.microphone != null) current.microphone.stop();
+            if (current.socket != null) current.socket.cancel();
+            if (current.translation != null) current.translation.cancel();
             if (current.room != null) {
                 current.room.end();
                 handler.postDelayed(current.room::stop, 3500);
@@ -381,12 +356,5 @@ public final class MainActivity extends Activity {
     protected void onStop() {
         if (session != null) stopSession("Raum beendet. Lass die App für die Aufnahme geöffnet.");
         super.onStop();
-    }
-
-    @Override
-    protected void onDestroy() {
-        worker.shutdown();
-        if (model != null) model.close();
-        super.onDestroy();
     }
 }

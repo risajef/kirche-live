@@ -4,7 +4,7 @@ Eine selbst betreibbare Web-App für übersetzte Untertitel im Gottesdienst. Die
 
 ## Android-Handy als Tischdolmetscher
 
-Der Gastgeber legt ein Android-Handy in die Tischmitte. Die App nimmt Deutsch auf, übersetzt auf dem Handy und öffnet einen Raum im gemeinsamen WLAN. Gäste treten im Browser per QR-Code bei, wählen ihre Sprache und hören mit ihren eigenen Kopfhörern. [Android-APK und Anleitung](android/README.md)
+Der Gastgeber legt ein Android-Handy in die Tischmitte. Die App streamt Schweizerdeutsch an Suisse Speech und übersetzt das Transkript über Azure Translator. Im gemeinsamen WLAN treten Gäste im Browser per QR-Code bei und hören mit ihren eigenen Kopfhörern, standardmässig auf Französisch, Ukrainisch oder Englisch. [Android-APK und Anleitung](android/README.md)
 
 ## Windows und Linux ohne Node.js
 
