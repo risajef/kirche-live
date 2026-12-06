@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f3ee">
+  <title>Kirche Live</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="brand" href="/">
+      <span class="mark" aria-hidden="true">✦</span>
+      Kirche Live
+    </a>
+    <span class="status" id="connection" role="status">Wird geladen</span>
+  </header>
+  <main>
+    <p id="fatal" class="alert" role="alert" hidden></p>
+    <section id="operator" hidden>
+      <div class="intro">
+        <h1>Gottesdienst<br>übersetzen</h1>
+        <p>Audio vom Mischpult oder Mikrofon erfassen. Die Gemeinde liest über einen Link oder QR-Code mit.</p>
+      </div>
+      <div class="dashboard">
+        <section class="card">
+          <h2>Übertragung</h2>
+          <p class="notice" id="mode"></p>
+          <form id="setup">
+            <fieldset id="settings">
+              <label for="password">Kennwort der Technik</label>
+              <input id="password" type="password" autocomplete="current-password" required maxlength="256">
+              <label for="source">Ausgangssprache</label>
+              <select id="source"></select>
+              <fieldset class="nested">
+                <legend>Zielsprachen <small>bis zu fünf</small></legend>
+                <div class="language-grid" id="targets"></div>
+              </fieldset>
+              <div id="audio-options" hidden>
+                <label for="device">Audioeingang</label>
+                <div class="row">
+                  <select id="device"><option value="">Systemstandard</option></select>
+                  <button type="button" id="devices" class="secondary">Geräte laden</button>
+                </div>
+              </div>
+            </fieldset>
+            <div class="actions">
+              <button id="start" type="submit">Übertragung starten</button>
+              <button id="sample" type="button" hidden>Beispielsatz senden</button>
+              <button id="stop" type="button" class="secondary" hidden>Beenden</button>
+            </div>
+          </form>
+          <p id="operator-message" class="alert" role="status" hidden></p>
+          <div class="signal" id="meter-panel" hidden>
+            <label for="meter">Mikrofonpegel</label>
+            <meter id="meter" min="0" max="1" value="0"></meter>
+          </div>
+        </section>
+        <aside class="card share">
+          <h2>Link für die Gemeinde</h2>
+          <p id="share-placeholder">Sobald die Übertragung läuft, erscheint hier der QR-Code.</p>
+          <div id="share-active" hidden>
+            <img id="qr" alt="QR-Code zum Mitlesen" width="220" height="220">
+            <div class="actions">
+              <a id="guest-link" class="button secondary" target="_blank" rel="noopener">Publikumsansicht öffnen</a>
+              <button type="button" id="copy" class="secondary">Link kopieren</button>
+            </div>
+            <p id="copy-state" role="status" hidden></p>
+          </div>
+          <dl class="usage">
+            <div><dt>Audio gesendet</dt><dd id="seconds">0 s</dd></div>
+            <div><dt>Zeichen zur Übersetzung</dt><dd id="characters">0</dd></div>
+          </dl>
+          <p id="providers" class="fine"></p>
+        </aside>
+      </div>
+      <section class="card monitor" id="monitor" hidden>
+        <h2>Erkanntes Original</h2>
+        <p id="original" dir="auto">Warte auf den ersten Abschnitt.</p>
+      </section>
+    </section>
+    <section id="guest" hidden>
+      <div class="intro">
+        <h1>Gottesdienst<br>mitlesen</h1>
+        <p id="guest-message" role="status">Verbindung wird aufgebaut …</p>
+      </div>
+      <section class="card guest-card" aria-label="Live-Untertitel">
+        <div class="guest-tools" id="guest-tools" hidden>
+          <label for="guest-language">Sprache</label>
+          <select id="guest-language"></select>
+          <button id="speak" type="button" class="secondary" aria-pressed="false" hidden>Vorlesen einschalten</button>
+        </div>
+        <p id="speech-status" class="fine" role="status" hidden></p>
+        <p id="empty" class="empty">Die Untertitel erscheinen hier, sobald jemand spricht.</p>
+        <div id="captions" class="captions" role="log" aria-label="Untertitel" aria-live="polite"></div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>
