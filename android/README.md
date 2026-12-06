@@ -1,6 +1,6 @@
 # Kirche Live für Android
 
-Das Gastgeber-Handy nimmt Deutsch auf und übersetzt lokal. Vosk verarbeitet das Mikrofon, Google ML Kit übersetzt den erkannten Text. Für diese Verarbeitung brauchst du weder API-Schlüssel noch ein kostenpflichtiges Kontingent. Das deutsche Vosk-Modell steckt in der APK. ML Kit lädt die Modelle für die gewählten Zielsprachen beim ersten Raumstart herunter und speichert sie auf dem Gastgeber-Handy. Mit installierten Modellen reicht für den Betrieb das gemeinsame WLAN, auch ohne Internetzugang. [Vosk-Modell und Lizenz](https://alphacephei.com/vosk/models) · [ML Kit für Android](https://developers.google.com/ml-kit/language/translation/android)
+Das Gastgeber-Handy nimmt Deutsch auf und übersetzt lokal. Vosk verarbeitet das Mikrofon, Google ML Kit übersetzt den erkannten Text mit den Offline-Modellen von Google Translate. Für diese Verarbeitung brauchst du weder API-Schlüssel noch ein kostenpflichtiges Kontingent. Das deutsche Vosk-Modell steckt in der APK. ML Kit lädt die Modelle für die gewählten Zielsprachen beim ersten Raumstart herunter und speichert sie auf dem Gastgeber-Handy. Mit installierten Modellen reicht für den Betrieb das gemeinsame WLAN, auch ohne Internetzugang. [Vosk-Modell und Lizenz](https://alphacephei.com/vosk/models) · [ML Kit für Android](https://developers.google.com/ml-kit/language/translation/android) · [Google Translate](https://translate.google.com/)
 
 ## Als Gastgeber starten
 

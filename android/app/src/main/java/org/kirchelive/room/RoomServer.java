@@ -76,9 +76,10 @@ final class RoomServer extends NanoHTTPD {
         }
         String resource = uri.substring(path.length());
         return secure(switch (resource) {
-            case "" -> asset("index.html", "text/html");
-            case "guest.js" -> asset("guest.js", "text/javascript");
-            case "guest.css" -> asset("guest.css", "text/css");
+            case "" -> asset("index.html", "text/html; charset=utf-8");
+            case "guest.js" -> asset("guest.js", "text/javascript; charset=utf-8");
+            case "guest.css" -> asset("guest.css", "text/css; charset=utf-8");
+            case "google-translate.png" -> asset("google-translate.png", "image/png");
             case "state" -> newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", snapshot);
             default -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Nicht gefunden");
         });
@@ -87,7 +88,7 @@ final class RoomServer extends NanoHTTPD {
     private Response asset(String filename, String type) {
         try {
             InputStream input = assets.open("guest/" + filename);
-            return newChunkedResponse(Response.Status.OK, type + "; charset=utf-8", input);
+            return newChunkedResponse(Response.Status.OK, type, input);
         } catch (IOException error) {
             return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, "Datei fehlt");
         }

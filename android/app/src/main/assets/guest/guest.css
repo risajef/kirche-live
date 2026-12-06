@@ -22,5 +22,6 @@ button:disabled { opacity: .56; }
 #captions li { font-size: 1.25rem; padding: .65rem 0; overflow-wrap: anywhere; }
 #captions li + li { border-top: 1px solid #dadfd5; }
 #captions small { display: block; font-size: .85rem; }
+.attribution { margin: 0 0 .35rem; }
+.attribution img { display: block; }
 footer { margin: 1rem 0; font-size: .86rem; }
-footer a { color: inherit; }
