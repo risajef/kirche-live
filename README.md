@@ -37,14 +37,35 @@ npm start
 
 Öffne [die Technikansicht](http://localhost:3000), starte die Demo mit dem Kennwort `demo` und öffne die Publikumsansicht. **Beispielsatz senden** speist einen Beispielsatz samt Beispielübersetzungen ein. Die Demo braucht weder Mikrofon noch API-Schlüssel.
 
+## Sprachprobe mit Groq und Azure Translator F0
+
+Mit dem Groq-Free-Tarif und dem kostenlosen Azure-Translator-Tarif **F0** kannst du kurze Sprachproben innerhalb der jeweiligen Kontingente transkribieren und übersetzen lassen. Erstelle einen Groq-API-Schlüssel und eine Azure-Translator-Ressource im Tarif **F0**. [Groq-API-Schlüssel](https://console.groq.com/keys) · [Groq-Nutzungslimits](https://console.groq.com/docs/rate-limits) · [Azure-Translator-Tarife](https://azure.microsoft.com/de-de/pricing/details/translator/)
+
+Trage diese Werte in `.env` ein. Für die ausführbare Datei liegt `.env` neben dem Programm. Für `npm start` liegt sie im Projektordner.
+
+```dotenv
+APP_MODE=live
+OPERATOR_PASSWORD="hier-ein-eigenes-langes-kennwort-eintragen"
+STT_PROVIDER=groq
+GROQ_API_KEY=hier-den-groq-schluessel-eintragen
+MT_PROVIDER=azure-translator
+AZURE_TRANSLATOR_KEY=hier-den-azure-translator-schluessel-eintragen
+# Bei einer regionalen Azure-Ressource die tatsächliche Region eintragen.
+# AZURE_TRANSLATOR_REGION=westeurope
+```
+
+Starte Kirche Live neu und öffne [die Technikansicht](http://localhost:3000). Wähle unter **Audioeingang** das Mikrofon oder den Mischpulteingang, starte die Übertragung und öffne die Publikumsansicht. Sprich oder spiele 30–60 Sekunden ein. Wenn Gäste mit einem anderen Gerät teilnehmen, muss der Raum über die unter [Mischpultbetrieb](#mit-dem-mischpult-verbinden) beschriebene HTTPS-Adresse erreichbar sein.
+
+Groq verarbeitet in diesem Profil WAV-Abschnitte von etwa fünf Sekunden. Bei kostenpflichtiger Nutzung gilt bei Groq eine Mindestabrechnung von zehn Sekunden je Anfrage. Für Azure Translator wird F0 beim Anlegen der Azure-Ressource ausgewählt. F0 umfasst bis zu zwei Millionen Zeichen pro Monat. [Groq Audio-Dokumentation](https://console.groq.com/docs/speech-to-text) · [Azure Translator F0](https://azure.microsoft.com/de-de/pricing/details/translator/)
+
 ## Mit dem Mischpult verbinden
 
-1. Lege eine Azure-Speech-Ressource in einer unterstützten Region und eine Azure-Translator-Ressource an. Trage die Schlüssel, den Speech-Endpunkt und gegebenenfalls die Translator-Region in `.env` ein. Setze `APP_MODE=live` und ein zufälliges Technikkennwort mit mindestens 16 ASCII-Zeichen.
+1. Für MAI Transcribe 2.5 lege eine Azure-Speech-Ressource in einer unterstützten Region und eine Azure-Translator-Ressource an. Trage die Schlüssel, den Speech-Endpunkt und gegebenenfalls die Translator-Region in `.env` ein. Alternativ übernimm die Konfiguration der [Sprachprobe mit Groq](#sprachprobe-mit-groq-und-azure-translator-f0). Setze `APP_MODE=live` und ein zufälliges Technikkennwort mit mindestens 16 ASCII-Zeichen.
 2. Starte einen Node-Prozess hinter einem HTTPS-Reverse-Proxy. Setze `PUBLIC_URL` auf die HTTPS-Adresse, die der Technikrechner und die Handys der Gemeinde erreichen. Der Proxy muss Server-Sent Events ungepuffert weiterreichen. GitHub Pages kann den Node-Server nicht ausführen.
 3. Schließe das Mischpult als USB-Audioquelle oder über ein Audiointerface an. Wähle den Eingang in der Technikansicht, stelle Quell- und Zielsprachen ein und prüfe den Mikrofonpegel. Teste die Übersetzung am Handy mit dem echten Mischpultsignal.
 4. Zeige den QR-Code während der Übertragung. **Beenden** stoppt die Aufnahme und schließt den Raum nach den verbleibenden Abschnitten.
 
-Die App sendet ungefähr fünf Sekunden lange WAV-Abschnitte an Azure Fast Transcription. Das ist zeitversetzter Text. Zu den fünf Sekunden kommen die Dauer der Anbieteranfragen und bei hoher Last Wartezeit hinzu. Abschnittsgrenzen können Wörter trennen. Stille Abschnitte werden verworfen. Bei anhaltender Überlastung kann die App Abschnitte überspringen und zeigt das in der Technikansicht an.
+Die App sendet ungefähr fünf Sekunden lange WAV-Abschnitte an den gewählten Transkriptionsanbieter. Zu den fünf Sekunden kommen die Dauer der Anbieteranfragen und bei hoher Last Wartezeit hinzu. Abschnittsgrenzen können Wörter trennen. Stille Abschnitte werden verworfen. Bei anhaltender Überlastung kann die App Abschnitte überspringen und zeigt das in der Technikansicht an.
 
 Ein Prozess bedient einen Gottesdienst gleichzeitig und bis zu 250 gleichzeitige Verbindungen, einschließlich Technikansicht. Der Raum endet durch die Technik, nach längerer fehlender Verbindung oder beim konfigurierten Zeitlimit. Gäste brauchen kein Konto. Wer den zufällig erzeugten Raumlink kennt, kann während des Gottesdienstes mitlesen. Die App hält die letzten 40 Abschnitte im Arbeitsspeicher und verwirft sie nach der Übertragung. In der Standardkonfiguration verarbeitet Azure das Audio und den Text. Prüft vor dem Einsatz die für eure Gemeinde geltenden Einwilligungen und eure Anbietervereinbarungen.
 
@@ -52,7 +73,7 @@ Ein Prozess bedient einen Gottesdienst gleichzeitig und bis zu 250 gleichzeitige
 
 | Stufe | Konfiguration | Optionen |
 | --- | --- | --- |
-| Transkription | `STT_PROVIDER` | `azure-mai` mit MAI Transcribe 2.5 oder `openai-compatible` mit einem kompatiblen Transkriptionsendpunkt |
+| Transkription | `STT_PROVIDER` | `azure-mai` mit MAI Transcribe 2.5, `groq` mit Whisper Large v3 Turbo oder `openai-compatible` mit einem kompatiblen Transkriptionsendpunkt |
 | Übersetzung | `MT_PROVIDER` | `azure-translator` oder `libretranslate` mit eigener Instanz oder einem kompatiblen Hosting |
 
 Bearbeite die jeweilige Zeile samt Zugangsdaten in `.env` und starte den Server vor dem nächsten Gottesdienst neu. Die andere Stufe behält ihre Konfiguration. Bei LibreTranslate müssen die verwendeten Sprachpaare in der Instanz installiert sein. Für europäisches Portugiesisch wird bei LibreTranslate der allgemeine Sprachcode `pt` verwendet.
@@ -71,4 +92,4 @@ Beispiel mit acht abgerechneten Audiostunden pro Monat, 45.000 Zeichen pro Stund
 npm test
 ```
 
-Die Tests prüfen Raumstart, Zugriffsschutz, Live-Ereignisse, QR-Code, Reihenfolge und Ausfallverhalten. Die Azure-Anfrageformate werden mit simulierten Providerantworten geprüft. Für einen Test mit echten Azure-Ressourcen wird eine Live-Konfiguration benötigt. [MAI Fast Transcription](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe) · [Azure Translator REST](https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/how-to/use-rest-api)
+Die Tests prüfen Raumstart, Zugriffsschutz, Live-Ereignisse, QR-Code, Reihenfolge und Ausfallverhalten. Die Anbieteranfragen werden mit simulierten Antworten geprüft, einschließlich der Verarbeitung von Groq-Transkripten bis zum Untertitel. Für einen API-Probelauf werden gültige Zugangsdaten benötigt. [MAI Fast Transcription](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe) · [Azure Translator REST](https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/how-to/use-rest-api)

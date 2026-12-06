@@ -20,6 +20,21 @@ async function post(fetcher, url, headers, body, signal) {
   return response.json();
 }
 
+function multipartTranscription(fetcher, { endpoint, key, model, name = model }) {
+  return {
+    name,
+    async run({ audio, source, signal }) {
+      const form = new FormData();
+      form.set('file', new Blob([audio], { type: 'audio/wav' }), 'clip.wav');
+      form.set('model', model);
+      form.set('language', source.split('-')[0]);
+      const result = await post(fetcher, `${endpoint}/audio/transcriptions`, { Authorization: `Bearer ${key}` }, form, signal);
+      if (typeof result.text !== 'string') throw new Error('Unerwartete Antwort der Transkription.');
+      return result.text.trim();
+    },
+  };
+}
+
 // Adapters take one independent WAV clip or one confirmed transcript per call.
 export function createProviders(env, fetcher = fetch) {
   const mode = env.APP_MODE || 'demo';
@@ -61,23 +76,17 @@ export function createProviders(env, fetcher = fetch) {
         },
       };
     },
-    'openai-compatible': () => {
-      const endpoint = required(env, 'STT_BASE_URL').replace(/\/$/, '');
-      const model = required(env, 'STT_MODEL');
-      const key = required(env, 'STT_API_KEY');
-      return {
-        name: model,
-        async run({ audio, source, signal }) {
-          const form = new FormData();
-          form.set('file', new Blob([audio], { type: 'audio/wav' }), 'clip.wav');
-          form.set('model', model);
-          form.set('language', source.split('-')[0]);
-          const result = await post(fetcher, `${endpoint}/audio/transcriptions`, { Authorization: `Bearer ${key}` }, form, signal);
-          if (typeof result.text !== 'string') throw new Error('Unerwartete Antwort der Transkription.');
-          return result.text.trim();
-        },
-      };
-    },
+    groq: () => multipartTranscription(fetcher, {
+      endpoint: 'https://api.groq.com/openai/v1',
+      key: required(env, 'GROQ_API_KEY'),
+      model: 'whisper-large-v3-turbo',
+      name: 'Groq Whisper Large v3 Turbo',
+    }),
+    'openai-compatible': () => multipartTranscription(fetcher, {
+      endpoint: required(env, 'STT_BASE_URL').replace(/\/$/, ''),
+      model: required(env, 'STT_MODEL'),
+      key: required(env, 'STT_API_KEY'),
+    }),
   };
 
   const translators = {

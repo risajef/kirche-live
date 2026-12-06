@@ -161,6 +161,55 @@ test('Azure adapters send 2.5 WAV clips and a single multi-target request', asyn
   assert.deepEqual(JSON.parse(translationRequest.body), [{ Text: 'Guten Tag' }]);
 });
 
+test('the Groq preset transcribes a clip and delivers Azure translations to the room', { timeout: 5000 }, async t => {
+  const env = {
+    APP_MODE: 'live', OPERATOR_PASSWORD: 'testing-password-long',
+    STT_PROVIDER: 'groq', GROQ_API_KEY: 'groq-test-key',
+    MT_PROVIDER: 'azure-translator', AZURE_TRANSLATOR_KEY: 'azure-test-key',
+  };
+  const requests = [];
+  const providers = createProviders(env, async (url, options) => {
+    requests.push([new URL(url), options]);
+    if (requests.length === 1) return Response.json({ text: ' Guten Tag ' });
+    return Response.json([{ translations: [{ to: 'en', text: 'Hello' }, { to: 'fr', text: 'Bonjour' }] }]);
+  });
+  const request = await serve(t, buildServer(env, providers));
+  const config = await (await request('/api/config')).json();
+  assert.equal(config.sttName, 'Groq Whisper Large v3 Turbo');
+  assert.equal(config.mtName, 'Azure Translator');
+  assert.doesNotMatch(JSON.stringify(config), /groq-test-key|azure-test-key/);
+
+  const { id } = await (await start(request, env.OPERATOR_PASSWORD)).json();
+  const path = `/api/room/${id}`;
+  const audio = sampleWav();
+  const clip = await request(path + '/clip', {
+    method: 'POST', body: audio,
+    headers: { Authorization: `Bearer ${env.OPERATOR_PASSWORD}`, 'X-Clip-Index': '0' },
+  });
+  assert.equal(clip.status, 200);
+  assert.deepEqual(await clip.json(), { index: 1, issue: '' });
+  assert.equal(requests.length, 2);
+  const [[speech, speechRequest], [translator, translationRequest]] = requests;
+  assert.equal(speech.href, 'https://api.groq.com/openai/v1/audio/transcriptions');
+  assert.equal(speechRequest.headers.Authorization, 'Bearer groq-test-key');
+  assert.equal(speechRequest.body.get('model'), 'whisper-large-v3-turbo');
+  assert.equal(speechRequest.body.get('language'), 'de');
+  const file = speechRequest.body.get('file');
+  assert.equal(file.type, 'audio/wav');
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), audio);
+  assert.equal(translator.origin, 'https://api.cognitive.microsofttranslator.com');
+  assert.equal(translator.searchParams.get('from'), 'de');
+  assert.deepEqual(translator.searchParams.getAll('to'), ['en', 'fr']);
+  assert.equal(translationRequest.headers['Ocp-Apim-Subscription-Key'], 'azure-test-key');
+  assert.deepEqual(JSON.parse(translationRequest.body), [{ Text: 'Guten Tag' }]);
+
+  const response = await request(path + '/events');
+  const event = await nextEvent(response.body.getReader());
+  assert.deepEqual((await event()).data.captions, [{
+    index: 0, text: 'Guten Tag', translations: { en: 'Hello', fr: 'Bonjour' },
+  }]);
+});
+
 test('the two alternatives can be configured together and preserve partial translations', async () => {
   const env = {
     APP_MODE: 'live',
