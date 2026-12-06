@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    uses: ./.github/workflows/android.yml
+
+  desktop:
+    uses: ./.github/workflows/executables.yml
+
+  publish:
+    needs: [android, desktop]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: kirche-live-*
+      - name: Prepare release downloads
+        run: |
+          mkdir release
+          cp artifacts/kirche-live-android/kirche-live-android.apk release/
+          cp artifacts/kirche-live-linux-x64/kirche-live-linux-x64.tar.gz release/
+          zip -j release/kirche-live-windows-x64.zip \
+            artifacts/kirche-live-windows-x64/kirche-live.exe \
+            artifacts/kirche-live-windows-x64/config.env.example \
+            artifacts/kirche-live-windows-x64/THIRD-PARTY-LICENSES.txt
+          unzip -t release/kirche-live-android.apk
+          unzip -t release/kirche-live-windows-x64.zip
+          tar -tzf release/kirche-live-linux-x64.tar.gz
+      - name: Upload and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          assets=(
+            release/kirche-live-android.apk
+            release/kirche-live-windows-x64.zip
+            release/kirche-live-linux-x64.tar.gz
+          )
+
+          if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [[ "$draft" != true ]]; then
+              printf 'Release %s is already published.\n' "$tag"
+              exit 0
+            fi
+          else
+            cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
+          - **Android 8 or newer**. Install the APK on the host phone. Set the cloud providers and API keys in the app before starting a room. The APK is debug-signed for testing.
+          - **Windows x64**. Extract the ZIP and run `kirche-live.exe`. The executable is unsigned.
+          - **Linux x64**. Extract the `.tar.gz` and run `./kirche-live` on a glibc-based distribution.
+
+          On Windows and Linux, open `http://localhost:3000` in your browser after starting the executable.
+          EOF
+            gh release create "$tag" --verify-tag --draft --title "Kirche Live $tag" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
+          gh release upload "$tag" "${assets[@]}" --clobber
+          gh release edit "$tag" --draft=false

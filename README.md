@@ -8,10 +8,10 @@ Der Gastgeber legt ein Android-Handy in die Tischmitte. Die App transkribiert Sc
 
 ## Windows und Linux ohne Node.js
 
-Öffne den letzten erfolgreichen [Executable-Build in GitHub Actions](https://github.com/risajef/kirche-live/actions/workflows/executables.yml). Lade unter **Artifacts** das Paket für dein System herunter. Beide Pakete sind für 64-Bit-Prozessoren von Intel und AMD ausgelegt.
+Lade unter **Assets** auf der Seite [GitHub Releases](https://github.com/risajef/kirche-live/releases/latest) das Paket für dein System herunter. Beide Pakete sind für 64-Bit-Prozessoren von Intel und AMD ausgelegt.
 
 - **Windows:** Entpacke die ZIP-Datei und starte `kirche-live.exe` per Doppelklick oder mit `.\kirche-live.exe` in PowerShell. Die Anwendung ist unsigniert.
-- **Linux:** Entpacke zuerst den Actions-Download und dann `tar -xzf kirche-live-linux-x64.tar.gz`. Starte die App mit `./kirche-live`. Der Build ist für glibc-basierte Distributionen vorgesehen.
+- **Linux:** Entpacke das Paket mit `tar -xzf kirche-live-linux-x64.tar.gz`. Starte die App mit `./kirche-live`. Der Build ist für glibc-basierte Distributionen vorgesehen.
 
 Öffne [die Technikansicht](http://localhost:3000) im Browser. Lass das Fenster der Anwendung während der Übertragung offen. Ohne Konfiguration startet die Demo mit Kennwort `demo`.
 
