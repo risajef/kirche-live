@@ -1,0 +1,52 @@
+name: Executables
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test ${{ matrix.platform }} x64
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-24.04
+          - platform: windows
+            runner: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          architecture: x64
+          cache: npm
+      - run: npm ci
+      - run: npm run build:exe
+      - run: npm run test:exe
+      # tar preserves the executable permission when the Actions artifact is downloaded.
+      - name: Archive Linux executable
+        if: runner.os == 'Linux'
+        run: tar -czf kirche-live-linux-x64.tar.gz -C dist kirche-live config.env.example THIRD-PARTY-LICENSES.txt
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: kirche-live-linux-x64
+          path: kirche-live-linux-x64.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: kirche-live-windows-x64
+          path: |
+            dist/kirche-live.exe
+            dist/config.env.example
+            dist/THIRD-PARTY-LICENSES.txt
+          if-no-files-found: error

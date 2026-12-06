@@ -8,9 +8,14 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "build:exe": "node scripts/build-executable.js",
+    "test:exe": "node scripts/smoke-executable.js"
   },
   "dependencies": {
     "qrcode": "1.5.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

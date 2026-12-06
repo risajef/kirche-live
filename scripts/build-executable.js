@@ -1,0 +1,83 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const dist = join(root, 'dist');
+const binarySuffix = { linux: '', win32: '.exe' }[process.platform];
+
+if (Number(process.versions.node.split('.')[0]) < 26) {
+  throw new Error('Der Executable-Build benötigt Node.js 26 oder neuer.');
+}
+if (binarySuffix === undefined || process.arch !== 'x64') {
+  throw new Error('Der Build unterstützt Windows und Linux auf x64.');
+}
+
+const nodeFolder = dirname(process.execPath);
+const nodeLicense = [
+  process.env.NODE_LICENSE_FILE,
+  join(nodeFolder, 'LICENSE'),
+  join(nodeFolder, '..', 'LICENSE'),
+].find(path => path && existsSync(path));
+
+if (!nodeLicense) {
+  throw new Error('Node.js-Lizenz fehlt. Setze NODE_LICENSE_FILE auf die LICENSE-Datei deiner Node.js-Distribution.');
+}
+
+const temp = await mkdtemp(join(tmpdir(), 'kirche-live-build-'));
+try {
+  const entry = join(temp, 'app.cjs');
+  const { metafile } = await build({
+    absWorkingDir: root,
+    entryPoints: ['server.js'],
+    outfile: entry,
+    bundle: true,
+    platform: 'node',
+    target: 'node26',
+    format: 'cjs',
+    define: { 'import.meta.url': 'undefined' },
+    metafile: true,
+  });
+  const packages = new Set();
+  for (const input of Object.keys(metafile.inputs)) {
+    const entry = input.replaceAll('\\', '/').match(/(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)/);
+    if (entry) packages.add(entry[1]);
+  }
+  const notices = ['Node.js und mitgelieferte Komponenten', await readFile(nodeLicense, 'utf8')];
+  for (const name of [...packages].sort()) {
+    const directory = join(root, 'node_modules', name);
+    const license = (await readdir(directory)).find(file => /^(licen[cs]e|copying)(\.[\w-]+)?$/i.test(file));
+    if (!license) throw new Error(`Lizenzdatei fehlt für ${name}.`);
+    notices.push(name, await readFile(join(directory, license), 'utf8'));
+  }
+
+  const publicDir = join(root, 'public');
+  const assets = Object.fromEntries(
+    (await readdir(publicDir, { withFileTypes: true }))
+      .filter(file => file.isFile())
+      .map(file => [file.name, join(publicDir, file.name)]),
+  );
+  const name = `kirche-live${binarySuffix}`;
+  const executable = join(temp, name);
+  const config = join(temp, 'sea.json');
+  await writeFile(config, JSON.stringify({
+    main: entry,
+    output: executable,
+    assets,
+    disableExperimentalSEAWarning: true,
+    execArgvExtension: 'none',
+  }));
+  execFileSync(process.execPath, ['--build-sea', config], { stdio: 'inherit' });
+
+  await mkdir(dist, { recursive: true });
+  await copyFile(executable, join(dist, name));
+  await copyFile(join(root, '.env.example'), join(dist, 'config.env.example'));
+  await writeFile(join(dist, 'THIRD-PARTY-LICENSES.txt'), notices.join('\n\n'));
+  console.log(resolve(dist, name));
+} finally {
+  await rm(temp, { recursive: true, force: true });
+}

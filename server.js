@@ -1,6 +1,9 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { dirname, join } from 'node:path';
+import { loadEnvFile } from 'node:process';
+import { getAsset, isSea } from 'node:sea';
 import { pathToFileURL } from 'node:url';
 import QRCode from 'qrcode';
 import { createProviders } from './providers.js';
@@ -127,7 +130,9 @@ export function buildServer(env = process.env, providers = createProviders(env))
     const method = request.method;
     if (method === 'GET' && (Object.hasOwn(assets, path) || /^\/listen\/[a-f0-9]{32}$/.test(path))) {
       const [file, type] = Object.hasOwn(assets, path) ? assets[path] : assets['/'];
-      const contents = await readFile(new URL(`./public/${file}`, import.meta.url));
+      const contents = isSea()
+        ? getAsset(file, 'utf8')
+        : await readFile(new URL(`./public/${file}`, import.meta.url));
       response.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` });
       response.end(contents);
       return;
@@ -270,7 +275,18 @@ export function buildServer(env = process.env, providers = createProviders(env))
   return server;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const executable = isSea();
+if (executable || (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)) {
+  if (executable) {
+    try {
+      loadEnvFile(join(dirname(process.execPath), '.env'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+
   const port = Number(process.env.PORT || 3000);
-  buildServer().listen(port, process.env.HOST || '0.0.0.0', () => console.log(`Kirche Live auf Port ${port}`));
+  const host = process.env.HOST || (executable ? '127.0.0.1' : '0.0.0.0');
+  const server = buildServer();
+  server.listen(port, host, () => console.log(`Kirche Live auf Port ${server.address().port}`));
 }

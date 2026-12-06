@@ -2,7 +2,30 @@
 
 Eine selbst betreibbare Web-App für übersetzte Untertitel im Gottesdienst. Die Technik wählt am Computer den Mischpult- oder Mikrofoneingang. Gäste öffnen den QR-Code auf ihrem Handy und wählen eine Sprache. Falls ihr Browser eine passende lokale Stimme hat, können sie sich die Untertitel vorlesen lassen.
 
-## Demo starten
+## Windows und Linux ohne Node.js
+
+Öffne den letzten erfolgreichen [Executable-Build in GitHub Actions](https://github.com/risajef/kirche-live/actions/workflows/executables.yml). Lade unter **Artifacts** das Paket für dein System herunter. Beide Pakete sind für 64-Bit-Prozessoren von Intel und AMD ausgelegt.
+
+- **Windows:** Entpacke die ZIP-Datei und starte `kirche-live.exe` per Doppelklick oder mit `.\kirche-live.exe` in PowerShell. Die Anwendung ist unsigniert.
+- **Linux:** Entpacke zuerst den Actions-Download und dann `tar -xzf kirche-live-linux-x64.tar.gz`. Starte die App mit `./kirche-live`. Der Build ist für glibc-basierte Distributionen vorgesehen.
+
+Öffne [die Technikansicht](http://localhost:3000) im Browser. Lass das Fenster der Anwendung während der Übertragung offen. Ohne Konfiguration startet die Demo mit Kennwort `demo`.
+
+Für den Live-Betrieb kopiere `config.env.example` im selben Ordner wie das Programm zu `.env` und ergänze die Zugangsdaten wie unten beschrieben. Das Programm liest die Datei neben seiner ausführbaren Datei. Standardmäßig ist es nur auf dem Rechner erreichbar, auf dem es läuft. Für die Handys der Gemeinde nutze einen HTTPS-Reverse-Proxy und setze `PUBLIC_URL` auf dessen Adresse.
+
+### Executables selbst bauen
+
+Auf Windows x64 oder Linux x64 mit einer Node.js-26-Distribution:
+
+```sh
+npm ci
+npm run build:exe
+npm run test:exe
+```
+
+Das Paket liegt in `dist/`. Bei einer Node-Installation mit separater Lizenzdatei setze `NODE_LICENSE_FILE` auf deren Pfad. GitHub Actions baut und startet beide Dateien automatisch mit jedem Push auf `main`, bei Pull Requests und bei manueller Ausführung.
+
+## Demo aus dem Quellcode starten
 
 Node.js 24 und npm werden benötigt.
 
