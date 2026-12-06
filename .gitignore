@@ -3,3 +3,7 @@ node_modules/
 .env.*
 !.env.example
 /dist/
+/android/.gradle/
+/android/local.properties
+/android/**/build/
+/android/app/src/main/assets/vosk-model-small-de-0.15/

@@ -1,0 +1,39 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  assemble:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - run: ./prepare-model.sh
+        working-directory: android
+      - run: ./gradlew --no-daemon :app:assembleDebug
+        working-directory: android
+      - name: Verify APK and bundled speech model
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -t android/app/build/outputs/apk/debug/app-debug.apk 'assets/vosk-model-small-de-0.15/*' 'assets/guest/*'
+          cp android/app/build/outputs/apk/debug/app-debug.apk kirche-live-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kirche-live-android
+          path: kirche-live-android.apk
+          if-no-files-found: error

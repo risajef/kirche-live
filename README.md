@@ -2,6 +2,10 @@
 
 Eine selbst betreibbare Web-App für übersetzte Untertitel im Gottesdienst. Die Technik wählt am Computer den Mischpult- oder Mikrofoneingang. Gäste öffnen den QR-Code auf ihrem Handy und wählen eine Sprache. Falls ihr Browser eine passende lokale Stimme hat, können sie sich die Untertitel vorlesen lassen.
 
+## Android-Handy als Tischdolmetscher
+
+Der Gastgeber legt ein Android-Handy in die Tischmitte. Die App nimmt Deutsch auf, übersetzt auf dem Handy und öffnet einen Raum im gemeinsamen WLAN. Gäste treten im Browser per QR-Code bei, wählen ihre Sprache und hören mit ihren eigenen Kopfhörern. [Android-APK und Anleitung](android/README.md)
+
 ## Windows und Linux ohne Node.js
 
 Öffne den letzten erfolgreichen [Executable-Build in GitHub Actions](https://github.com/risajef/kirche-live/actions/workflows/executables.yml). Lade unter **Artifacts** das Paket für dein System herunter. Beide Pakete sind für 64-Bit-Prozessoren von Intel und AMD ausgelegt.

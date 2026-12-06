@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Kirche Live · Zuhören</title>
+  <link rel="stylesheet" href="guest.css">
+  <script src="guest.js" defer></script>
+</head>
+<body>
+  <main>
+    <a class="brand" href="./">Kirche Live</a>
+    <h1>Übersetzung hören</h1>
+    <p id="room-state" role="status">Verbindung wird aufgebaut …</p>
+    <section aria-label="Sprache und Wiedergabe">
+      <label for="language">Sprache</label>
+      <select id="language" disabled></select>
+      <p>Kopfhörer anschliessen, dann die Wiedergabe einschalten.</p>
+      <button id="speak" type="button" aria-pressed="false" disabled>Vorlesen einschalten</button>
+      <p id="voice-state" role="status" hidden></p>
+    </section>
+    <section aria-label="Live-Untertitel">
+      <ol id="captions" aria-label="Live-Untertitel"></ol>
+    </section>
+    <footer><a href="https://translate.google.com/" rel="noreferrer">Maschinell übersetzt von Google</a></footer>
+  </main>
+</body>
+</html>
