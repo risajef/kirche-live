@@ -2,6 +2,7 @@ package org.kirchelive.room;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
@@ -78,7 +79,7 @@ public class OnlineServicesTest {
             var services = new OnlineServices(new OkHttpClient(), server.url("/stt/stream"), server.url("/translate"));
             var result = new CompletableFuture<Map<String, String>>();
             var languages = new LinkedHashSet<>(Arrays.asList("fr", "uk", "en"));
-            services.translate("fake-translation-key", "westeurope", "Guten Morgen.", languages,
+            services.translateAzure("fake-translation-key", "westeurope", "", "Guten Morgen.", languages,
                     (translated, issue) -> {
                         if (issue.isEmpty()) result.complete(translated);
                         else result.completeExceptionally(new AssertionError(issue));
@@ -93,5 +94,78 @@ public class OnlineServicesTest {
             assertEquals("westeurope", request.getHeader("Ocp-Apim-Subscription-Region"));
             assertEquals("Guten Morgen.", new JSONArray(request.getBody().readUtf8()).getJSONObject(0).getString("Text"));
         }
+    }
+
+    @Test
+    public void sendsBufferedWavToTheSelectedMaiModel() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody("""
+                    {"combinedPhrases":[{"text":" Guten Morgen. "}]}
+                    """));
+            var services = new OnlineServices(new OkHttpClient(), server.url("/stt/stream"), server.url("/translate"),
+                    server.url("/speechtotext/transcriptions:transcribe"), server.url("/deepl"));
+            WaveClips clips = new WaveClips();
+            byte[] frame = new byte[3200];
+            for (int i = 0; i < 50; i++) assertNull(clips.add(frame, frame.length));
+            Arrays.fill(frame, (byte) 5);
+            for (int i = 0; i < 49; i++) assertNull(clips.add(frame, frame.length));
+            byte[] audio = clips.add(frame, frame.length);
+            assertNotNull(audio);
+            assertEquals(160_044, audio.length);
+            assertEquals("RIFF", new String(audio, 0, 4, java.nio.charset.StandardCharsets.US_ASCII));
+            var result = new CompletableFuture<String>();
+            var speech = new BackendSettings.Speech(true, "fake-azure-speech-key", "MAI-Transcribe-2.5", "kirche", "de");
+            services.transcribeMai(speech, audio, (text, issue) -> {
+                if (issue.isEmpty()) result.complete(text);
+                else result.completeExceptionally(new AssertionError(issue));
+            });
+            assertEquals("Guten Morgen.", result.get(5, TimeUnit.SECONDS));
+            RecordedRequest request = server.takeRequest(5, TimeUnit.SECONDS);
+            assertNotNull(request);
+            assertEquals("/speechtotext/transcriptions:transcribe?api-version=2025-10-15", request.getPath());
+            assertEquals("fake-azure-speech-key", request.getHeader("Ocp-Apim-Subscription-Key"));
+            String multipart = request.getBody().readUtf8();
+            assertTrue(multipart.contains("{\"enhancedMode\":{\"enabled\":true,\"model\":\"MAI-Transcribe-2.5\"},\"locales\":[\"de\"]}"));
+            assertTrue(multipart.contains("filename=\"clip.wav\""));
+        }
+    }
+
+    @Test
+    public void deepLUsesTheSelectedModelAndLanguage() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody("{\"translations\":[{\"text\":\"Bonjour\"}]}"));
+            var services = new OnlineServices(new OkHttpClient(), server.url("/stt/stream"), server.url("/translate"),
+                    server.url("/mai"), server.url("/v2/translate"));
+            var config = new BackendSettings.Translator(true, "fake-deepl-key", "", "", true, "prefer_quality_optimized");
+            var result = new CompletableFuture<Map<String, String>>();
+            services.translate(config, "Guten Morgen.", java.util.Collections.singleton("fr"), (translations, issue) -> {
+                if (issue.isEmpty()) result.complete(translations);
+                else result.completeExceptionally(new AssertionError(issue));
+            });
+            assertEquals(Map.of("fr", "Bonjour"), result.get(5, TimeUnit.SECONDS));
+            RecordedRequest request = server.takeRequest(5, TimeUnit.SECONDS);
+            assertNotNull(request);
+            assertEquals("DeepL-Auth-Key fake-deepl-key", request.getHeader("Authorization"));
+            JSONObject body = new JSONObject(request.getBody().readUtf8());
+            assertEquals("prefer_quality_optimized", body.getString("model_type"));
+            assertEquals("FR", body.getString("target_lang"));
+        }
+    }
+
+    @Test
+    public void switchingProvidersUsesTheirOwnKeysAndModel() throws Exception {
+        JSONObject settings = new JSONObject()
+                .put("suisseKey", "key-suisse").put("azureSpeechKey", "key-mai")
+                .put("azureResource", "kirche-speech").put("azureTranslatorKey", "key-azure-translator")
+                .put("deepLKey", "key-deepl").put("deepLPro", true).put("deepLModel", "quality_optimized");
+        var defaults = BackendSettings.selection(settings);
+        assertEquals("key-suisse", defaults.speech().key());
+        assertEquals("key-azure-translator", defaults.translator().key());
+        var changed = BackendSettings.selection(settings.put("speech", "azure").put("translator", "deepl"));
+        assertEquals("key-mai", changed.speech().key());
+        assertEquals("MAI-Transcribe-2.5", changed.speech().model());
+        assertEquals("key-deepl", changed.translator().key());
+        assertEquals("quality_optimized", changed.translator().model());
+        assertEquals("", BackendSettings.validate(changed));
     }
 }

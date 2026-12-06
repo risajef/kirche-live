@@ -5,16 +5,20 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
+import okhttp3.MultipartBody;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -27,6 +31,8 @@ final class OnlineServices {
     private final OkHttpClient client;
     private final HttpUrl speechEndpoint;
     private final HttpUrl translationEndpoint;
+    private final HttpUrl maiEndpoint;
+    private final HttpUrl deepLEndpoint;
 
     interface SpeechEvents {
         void ready();
@@ -47,9 +53,16 @@ final class OnlineServices {
     }
 
     OnlineServices(OkHttpClient client, HttpUrl speechEndpoint, HttpUrl translationEndpoint) {
+        this(client, speechEndpoint, translationEndpoint, null, null);
+    }
+
+    OnlineServices(OkHttpClient client, HttpUrl speechEndpoint, HttpUrl translationEndpoint,
+                   HttpUrl maiEndpoint, HttpUrl deepLEndpoint) {
         this.client = client;
         this.speechEndpoint = speechEndpoint;
         this.translationEndpoint = translationEndpoint;
+        this.maiEndpoint = maiEndpoint;
+        this.deepLEndpoint = deepLEndpoint;
     }
 
     WebSocket speech(String key, SpeechEvents events) {
@@ -93,40 +106,112 @@ final class OnlineServices {
         });
     }
 
-    Call translate(String key, String region, String text, Set<String> languages, TranslationEvents events) {
+    Call transcribeMai(BackendSettings.Speech config, byte[] wav, BiConsumer<String, String> result) {
+        HttpUrl endpoint = maiEndpoint != null ? maiEndpoint : HttpUrl.get(
+                "https://" + config.resource() + ".cognitiveservices.azure.com/speechtotext/transcriptions:transcribe");
+        HttpUrl url = endpoint.newBuilder().addQueryParameter("api-version", "2025-10-15").build();
+        String locale = config.locale().isEmpty() ? "" : ",\"locales\":[" + JSONObject.quote(config.locale()) + "]";
+        String definition = "{\"enhancedMode\":{\"enabled\":true,\"model\":" + JSONObject.quote(config.model()) + "}" + locale + "}";
+        RequestBody body = new MultipartBody.Builder().setType(MultipartBody.FORM)
+                .addFormDataPart("definition", definition)
+                .addFormDataPart("audio", "clip.wav", RequestBody.create(wav, MediaType.get("audio/wav")))
+                .build();
+        Request request = new Request.Builder().url(url).header("Ocp-Apim-Subscription-Key", config.key()).post(body).build();
+        return request(request, config.model(), json -> {
+            JSONArray phrases = new JSONObject(json).getJSONArray("combinedPhrases");
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; i < phrases.length(); i++) {
+                String phrase = phrases.getJSONObject(i).getString("text").trim();
+                if (phrase.isEmpty()) continue;
+                if (text.length() > 0) text.append(' ');
+                text.append(phrase);
+            }
+            return text.toString();
+        }, result);
+    }
+
+    Runnable translate(BackendSettings.Translator config, String text, Set<String> languages, TranslationEvents events) {
+        if (!config.deepL()) {
+            return translateAzure(config.key(), config.region(), config.category(), text, languages, events)::cancel;
+        }
+
+        HttpUrl url = deepLEndpoint != null ? deepLEndpoint : HttpUrl.get(config.pro()
+                ? "https://api.deepl.com/v2/translate" : "https://api-free.deepl.com/v2/translate");
+        List<Call> calls = new ArrayList<>();
+        final class Batch {
+            private final Map<String, String> result = new LinkedHashMap<>();
+            private int pending = languages.size();
+            private String issue = "";
+
+            synchronized void complete(String target, String value, String error) {
+                if (value != null && !value.isEmpty()) result.put(target, value);
+                else if (issue.isEmpty()) issue = error.isEmpty() ? "Eine DeepL-Übersetzung fehlt." : error;
+                if (--pending == 0) events.complete(result, issue);
+            }
+        }
+        Batch batch = new Batch();
+        for (String language : languages) {
+            String code = language.equals("en") ? "EN-GB" : language.toUpperCase(java.util.Locale.ROOT);
+            String model = config.pro() && !config.model().isEmpty()
+                    ? ",\"model_type\":" + JSONObject.quote(config.model()) : "";
+            String input = "{\"text\":[" + JSONObject.quote(text)
+                    + "],\"source_lang\":\"DE\",\"target_lang\":" + JSONObject.quote(code) + model + "}";
+            Request request = new Request.Builder().url(url).header("Authorization", "DeepL-Auth-Key " + config.key())
+                    .post(RequestBody.create(input, JSON)).build();
+            calls.add(request(request, "DeepL",
+                    json -> new JSONObject(json).getJSONArray("translations").getJSONObject(0).getString("text").trim(),
+                    (translated, issue) -> batch.complete(language, translated, issue)));
+        }
+        return () -> calls.forEach(Call::cancel);
+    }
+
+    Call translateAzure(String key, String region, String category, String text, Set<String> languages, TranslationEvents events) {
         HttpUrl.Builder url = translationEndpoint.newBuilder()
                 .addQueryParameter("api-version", "3.0").addQueryParameter("from", "de");
         languages.forEach(language -> url.addQueryParameter("to", language));
+        if (!category.isEmpty()) url.addQueryParameter("category", category);
         Request.Builder request = new Request.Builder().url(url.build())
                 .header("Ocp-Apim-Subscription-Key", key)
                 .post(RequestBody.create("[{\"Text\":" + JSONObject.quote(text) + "}]", JSON));
         if (!region.isEmpty()) request.header("Ocp-Apim-Subscription-Region", region);
+        return request(request.build(), "Azure Translator", json -> {
+            JSONArray items = new JSONArray(json).getJSONObject(0).getJSONArray("translations");
+            Map<String, String> result = new LinkedHashMap<>();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.getJSONObject(i);
+                String language = item.getString("to");
+                String value = item.getString("text").trim();
+                if (languages.contains(language) && !value.isEmpty()) result.put(language, value);
+            }
+            return result;
+        }, (result, issue) -> {
+            if (result == null) events.complete(Collections.emptyMap(), issue);
+            else events.complete(result, result.size() == languages.size() ? "" : "Eine Übersetzung fehlt.");
+        });
+    }
 
-        Call call = client.newCall(request.build());
+    private interface Decoder<T> {
+        T decode(String text) throws JSONException;
+    }
+
+    private <T> Call request(Request request, String provider, Decoder<T> decoder, BiConsumer<T, String> result) {
+        Call call = client.newCall(request);
         call.enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException error) {
-                events.complete(Collections.emptyMap(), "Azure Translator ist nicht erreichbar.");
+                result.accept(null, provider + " ist nicht erreichbar.");
             }
 
             @Override
             public void onResponse(Call call, Response response) {
                 try (response) {
                     if (!response.isSuccessful()) {
-                        events.complete(Collections.emptyMap(), serviceError("Azure Translator", response.code()));
+                        result.accept(null, serviceError(provider, response.code()));
                         return;
                     }
-                    JSONArray items = new JSONArray(response.body().string()).getJSONObject(0).getJSONArray("translations");
-                    Map<String, String> result = new LinkedHashMap<>();
-                    for (int i = 0; i < items.length(); i++) {
-                        JSONObject item = items.getJSONObject(i);
-                        String language = item.getString("to");
-                        String value = item.getString("text").trim();
-                        if (languages.contains(language) && !value.isEmpty()) result.put(language, value);
-                    }
-                    events.complete(result, result.size() == languages.size() ? "" : "Eine Übersetzung fehlt.");
+                    result.accept(decoder.decode(response.body().string()), "");
                 } catch (IOException | JSONException error) {
-                    events.complete(Collections.emptyMap(), "Azure Translator hat keine verwertbare Übersetzung geliefert.");
+                    result.accept(null, provider + " hat keine verwertbare Antwort geliefert.");
                 }
             }
         });
@@ -136,7 +221,7 @@ final class OnlineServices {
     private static String serviceError(String service, int status) {
         return switch (status) {
             case 401, 403 -> service + " hat den API-Schlüssel oder die Region abgelehnt.";
-            case 402, 429 -> service + " hat ein Guthaben- oder Nutzungslimit erreicht.";
+            case 402, 429, 456 -> service + " hat ein Guthaben- oder Nutzungslimit erreicht.";
             default -> service + " ist vorübergehend nicht verfügbar (HTTP " + status + ").";
         };
     }

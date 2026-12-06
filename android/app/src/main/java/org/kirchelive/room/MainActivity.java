@@ -14,13 +14,10 @@ import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputType;
-import android.text.method.PasswordTransformationMethod;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.CheckBox;
-import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -34,8 +31,10 @@ import java.net.Inet4Address;
 import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.Map;
+
 import okhttp3.Call;
 import okhttp3.WebSocket;
+import okio.ByteString;
 
 public final class MainActivity extends Activity {
     private static final int INK = Color.rgb(36, 70, 59);
@@ -51,25 +50,25 @@ public final class MainActivity extends Activity {
     private ImageView qr;
     private Button start;
     private Button stop;
-    private EditText speechKey;
-    private EditText translationKey;
-    private EditText translationRegion;
+    private BackendSettings backendSettings;
+    private TextView backendSummary;
+    private Button settings;
     private Session session;
 
     private static final class Session {
         final Map<String, String> languages;
         final ArrayDeque<String> pending = new ArrayDeque<>();
-        final String translationKey;
-        final String translationRegion;
+        final ArrayDeque<byte[]> audio = new ArrayDeque<>();
+        final BackendSettings.Selection backends;
         RoomServer room;
         WebSocket socket;
         OnlineMicrophone microphone;
-        Call translation;
+        Call transcription;
+        Runnable cancelTranslation;
 
-        Session(Map<String, String> languages, String translationKey, String translationRegion) {
+        Session(Map<String, String> languages, BackendSettings.Selection backends) {
             this.languages = languages;
-            this.translationKey = translationKey;
-            this.translationRegion = translationRegion;
+            this.backends = backends;
         }
     }
 
@@ -97,9 +96,14 @@ public final class MainActivity extends Activity {
         layout.addView(title);
         layout.addView(text("Tischdolmetscher · Schweizerdeutsch", 17));
         addGap(layout, 16);
-        speechKey = addSetting(layout, "Suisse Speech API-Schlüssel", true);
-        translationKey = addSetting(layout, "Azure Translator API-Schlüssel", true);
-        translationRegion = addSetting(layout, "Azure-Region bei regionaler Ressource", false);
+        backendSettings = new BackendSettings(this);
+        settings = new Button(this);
+        settings.setText("Cloud-Einstellungen");
+        settings.setOnClickListener(view -> BackendSettingsDialog.show(this, backendSettings, this::updateBackendSummary));
+        layout.addView(settings);
+        backendSummary = text("", 15);
+        layout.addView(backendSummary);
+        updateBackendSummary();
         addGap(layout, 16);
         layout.addView(text("Zielsprachen auswählen (bis zu drei)", 17));
         addLanguage(layout, "en", "English", true);
@@ -134,16 +138,14 @@ public final class MainActivity extends Activity {
         layout.addView(transcript);
     }
 
-    private EditText addSetting(LinearLayout layout, String label, boolean secret) {
-        EditText field = new EditText(this);
-        field.setSingleLine();
-        field.setHint(label);
-        field.setInputType(InputType.TYPE_CLASS_TEXT | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
-        if (secret) field.setTransformationMethod(PasswordTransformationMethod.getInstance());
-        field.setSaveEnabled(false);
-        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        layout.addView(field);
-        return field;
+    private void updateBackendSummary() {
+        try {
+            var selection = BackendSettings.selection(backendSettings.load());
+            String configured = BackendSettings.validate(selection).isEmpty() ? "" : " · Einrichtung erforderlich";
+            backendSummary.setText(selection.speech().label() + " · " + selection.translator().label() + configured);
+        } catch (Exception error) {
+            backendSummary.setText("Die Cloud-Einstellungen konnten nicht gelesen werden.");
+        }
     }
 
     private void addLanguage(LinearLayout layout, String code, String label, boolean selected) {
@@ -219,24 +221,31 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        String stt = speechKey.getText().toString().trim();
-        String translator = translationKey.getText().toString().trim();
-        String region = translationRegion.getText().toString().trim();
-        if (!stt.matches("[!-~]+") || !translator.matches("[!-~]+")
-                || (!region.isEmpty() && !region.matches("[A-Za-z0-9-]+"))) {
-            status.setText("Trage beide API-Schlüssel und bei Bedarf die Azure-Region ein.");
+        BackendSettings.Selection backends;
+        try {
+            backends = BackendSettings.selection(backendSettings.load());
+        } catch (Exception error) {
+            status.setText("Öffne die Cloud-Einstellungen und speichere sie erneut.");
             return;
         }
-
-        Session current = new Session(targets, translator, region);
+        String issue = BackendSettings.validate(backends);
+        if (!issue.isEmpty()) {
+            status.setText(issue + " Öffne die Cloud-Einstellungen.");
+            return;
+        }
+        Session current = new Session(targets, backends);
         session = current;
         setBusy(true);
+        if (backends.speech().azure()) {
+            openRoom(current);
+            return;
+        }
         status.setText("Verbindung zu Suisse Speech wird aufgebaut …");
         try {
-            current.socket = online.speech(stt, new OnlineServices.SpeechEvents() {
+            current.socket = online.speech(backends.speech().key(), new OnlineServices.SpeechEvents() {
                 @Override public void ready() {
                     handler.post(() -> {
-                        if (session == current && current.room == null) openRoom(current, stt.startsWith("sv_test_"));
+                        if (session == current && current.room == null) openRoom(current);
                     });
                 }
 
@@ -259,7 +268,7 @@ public final class MainActivity extends Activity {
         }, 20_000);
     }
 
-    private void openRoom(Session current, boolean sandbox) {
+    private void openRoom(Session current) {
         String address = wifiAddress();
         if (address == null) {
             stopSession("Die WLAN-Verbindung ist unterbrochen.");
@@ -274,15 +283,51 @@ public final class MainActivity extends Activity {
             qr.requestRectangleOnScreen(new android.graphics.Rect(0, 0, qr.getWidth(), dp(240)), false);
             link.setText(url);
             transcript.setText("");
-            status.setText(sandbox
+            var speech = current.backends.speech();
+            status.setText(!speech.azure() && speech.key().startsWith("sv_test_")
                     ? "Suisse-Speech-Sandbox aktiv. Die Gäste erhalten synthetische Beispieltexte."
                     : "Der Raum hört zu. Gäste scannen den QR-Code und verwenden Kopfhörer.");
-            current.microphone = new OnlineMicrophone(current.socket, issue -> handler.post(() -> {
+            current.microphone = new OnlineMicrophone(audioSink(current), issue -> handler.post(() -> {
                 if (session == current) stopSession(issue);
             }));
         } catch (Exception error) {
             stopSession("Raum oder Mikrofon konnte nicht gestartet werden. Prüfe WLAN und Mikrofonzugriff.");
         }
+    }
+
+    private OnlineMicrophone.FrameSink audioSink(Session current) {
+        if (!current.backends.speech().azure()) {
+            return (pcm, size) -> current.socket.queueSize() <= WaveClips.SAMPLE_RATE * 2 * 4L
+                    && current.socket.send(ByteString.of(pcm, 0, size));
+        }
+        WaveClips clips = new WaveClips();
+        return (pcm, size) -> {
+            byte[] wav = clips.add(pcm, size);
+            if (wav != null) handler.post(() -> queueAudio(current, wav));
+            return true;
+        };
+    }
+
+    private void queueAudio(Session current, byte[] wav) {
+        if (session != current) return;
+        if (current.audio.size() >= 2) {
+            current.audio.removeFirst();
+            status.setText("Die Spracherkennung ist ausgelastet. Ein Audioabschnitt wurde übersprungen.");
+        }
+        current.audio.addLast(wav);
+        transcribeNext(current);
+    }
+
+    private void transcribeNext(Session current) {
+        if (current.transcription != null || current.audio.isEmpty()) return;
+        current.transcription = online.transcribeMai(current.backends.speech(), current.audio.removeFirst(),
+                (text, issue) -> handler.post(() -> {
+                    if (session != current) return;
+                    current.transcription = null;
+                    if (!issue.isEmpty()) status.setText(issue);
+                    else if (!text.isEmpty()) onSpeech(current, text);
+                    transcribeNext(current);
+                }));
     }
 
     private Bitmap qrFor(String url) throws com.google.zxing.WriterException {
@@ -309,14 +354,14 @@ public final class MainActivity extends Activity {
     }
 
     private void translateNext(Session current) {
-        if (current.translation != null || current.pending.isEmpty()) return;
+        if (current.cancelTranslation != null || current.pending.isEmpty()) return;
         String text = current.pending.removeFirst();
-        current.translation = online.translate(current.translationKey, current.translationRegion,
+        current.cancelTranslation = online.translate(current.backends.translator(),
                 text, current.languages.keySet(), (result, issue) -> handler.post(() -> {
                     if (session != current) return;
                     if (!issue.isEmpty()) status.setText(issue + " Gäste können den Originaltext sehen.");
                     current.room.publish(text, result);
-                    current.translation = null;
+                    current.cancelTranslation = null;
                     translateNext(current);
                 }));
     }
@@ -325,9 +370,7 @@ public final class MainActivity extends Activity {
         start.setVisibility(busy ? View.GONE : View.VISIBLE);
         stop.setVisibility(busy ? View.VISIBLE : View.GONE);
         choices.values().forEach(box -> box.setEnabled(!busy));
-        speechKey.setEnabled(!busy);
-        translationKey.setEnabled(!busy);
-        translationRegion.setEnabled(!busy);
+        settings.setEnabled(!busy);
         if (busy) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -338,7 +381,8 @@ public final class MainActivity extends Activity {
         if (current != null) {
             if (current.microphone != null) current.microphone.stop();
             if (current.socket != null) current.socket.cancel();
-            if (current.translation != null) current.translation.cancel();
+            if (current.transcription != null) current.transcription.cancel();
+            if (current.cancelTranslation != null) current.cancelTranslation.run();
             if (current.room != null) {
                 current.room.end();
                 handler.postDelayed(current.room::stop, 3500);

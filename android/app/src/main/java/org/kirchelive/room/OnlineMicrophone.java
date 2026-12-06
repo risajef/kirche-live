@@ -10,17 +10,18 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.function.Consumer;
 
-import okhttp3.WebSocket;
-import okio.ByteString;
-
 final class OnlineMicrophone {
-    private static final int SAMPLE_RATE = 16_000;
+    private static final int SAMPLE_RATE = WaveClips.SAMPLE_RATE;
     private static final int FRAME_BYTES = SAMPLE_RATE * 2 / 10;
-    private static final long MAX_QUEUED_BYTES = SAMPLE_RATE * 2 * 4L;
+
     private volatile boolean recording = true;
 
+    interface FrameSink {
+        boolean send(byte[] pcm, int bytes);
+    }
+
     @SuppressLint("MissingPermission")
-    OnlineMicrophone(WebSocket socket, Consumer<String> failed) throws IOException {
+    OnlineMicrophone(FrameSink sink, Consumer<String> failed) throws IOException {
         int minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT);
         if (minBuffer <= 0) throw new IOException("Audioformat wird nicht unterstützt");
@@ -30,10 +31,10 @@ final class OnlineMicrophone {
             microphone.release();
             throw new IOException("Mikrofon nicht initialisiert");
         }
-        new Thread(() -> capture(microphone, socket, failed), "kirche-live-microphone").start();
+        new Thread(() -> capture(microphone, sink, failed), "kirche-live-microphone").start();
     }
 
-    private void capture(AudioRecord microphone, WebSocket socket, Consumer<String> failed) {
+    private void capture(AudioRecord microphone, FrameSink sink, Consumer<String> failed) {
         try {
             if (!recording) return;
             microphone.startRecording();
@@ -49,7 +50,7 @@ final class OnlineMicrophone {
                 }
                 frame.clear();
                 frame.put(samples, 0, count);
-                if (socket.queueSize() > MAX_QUEUED_BYTES || !socket.send(ByteString.of(pcm, 0, count * 2))) {
+                if (!sink.send(pcm, count * 2)) {
                     failed.accept("Die Internetverbindung ist für Live-Audio unterbrochen oder zu langsam.");
                     return;
                 }
