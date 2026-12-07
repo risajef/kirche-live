@@ -1,3 +1,5 @@
+import { openaiSpeech } from './openai-speech.js';
+
 const llmInstructions = [
   'Translate only the new transcript segment faithfully into every requested language.',
   'Use previous_context only to resolve references and terminology.',
@@ -6,14 +8,37 @@ const llmInstructions = [
   'Return only a JSON object whose translations field maps the requested language codes to translated strings.',
 ].join(' ');
 
+const openAIEndpoint = 'https://api.openai.com/v1';
 export const maxContextLength = 1200;
+
+export class ProviderHttpError extends Error {
+  constructor(response) {
+    super(`Anbieter antwortet mit HTTP ${response.status}.`);
+    this.status = response.status;
+    const retryAfter = response.headers.get('retry-after');
+    if (retryAfter) {
+      const milliseconds = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+      if (Number.isFinite(milliseconds)) this.retryAfter = Math.max(0, Math.ceil(milliseconds / 1000));
+    }
+  }
+}
 
 function compatibleAuth(key, header) {
   return header === 'api-key' ? { 'api-key': key } : { Authorization: `Bearer ${key}` };
 }
 
-function llmTranslation(env, fetcher) {
-  const base = new URL(env.MT_LLM_BASE_URL || 'https://api.openai.com/v1');
+async function translateBatches(targets, limit, translate) {
+  if (targets.length <= limit) return translate(targets);
+  const batches = [];
+  for (let start = 0; start < targets.length; start += limit) batches.push(targets.slice(start, start + limit));
+  const results = await Promise.allSettled(batches.map(translate));
+  const delivered = results.filter(result => result.status === 'fulfilled').map(result => result.value);
+  if (!delivered.length) throw results[0].reason;
+  return Object.assign({}, ...delivered);
+}
+
+function llmTranslation(env, fetcher, name) {
+  const base = new URL(env.MT_LLM_BASE_URL || openAIEndpoint);
   if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) {
     throw new Error('MT_LLM_BASE_URL braucht eine HTTPS-Basis-URL ohne Zugangsdaten oder URL-Parameter.');
   }
@@ -21,30 +46,33 @@ function llmTranslation(env, fetcher) {
   const model = required(env, 'MT_LLM_MODEL');
   const key = required(env, 'MT_LLM_API_KEY');
   return {
-    name: `LLM · ${model}`,
-    async run({ text, context = '', source, targets, signal }) {
-      const body = {
-        model,
-        messages: [
-          { role: 'system', content: llmInstructions },
-          { role: 'user', content: JSON.stringify({
-            source_language: source,
-            text,
-            previous_context: context.slice(-maxContextLength),
-            target_languages: targets,
-          }) },
-        ],
-      };
-      const response = await post(fetcher, url,
-        { 'Content-Type': 'application/json', ...compatibleAuth(key, env.MT_LLM_AUTH_HEADER) },
-        JSON.stringify(body), signal);
-      const content = response.choices?.[0]?.message?.content;
-      if (typeof content !== 'string') throw new Error('Das LLM hat keinen Text zurückgegeben.');
-      const json = content.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1');
-      const { translations } = JSON.parse(json);
-      if (!translations || typeof translations !== 'object') throw new Error('Die LLM-Übersetzungen fehlen.');
-      return Object.fromEntries(targets.filter(target => typeof translations[target] === 'string' && translations[target].trim())
-        .map(target => [target, translations[target].trim()]));
+    name,
+    run({ text, context = '', source, targets, signal }) {
+      return translateBatches(targets, 8, async batch => {
+        const body = {
+          model,
+          messages: [
+            { role: 'system', content: llmInstructions },
+            { role: 'user', content: JSON.stringify({
+              source_language: source,
+              text,
+              previous_context: context.slice(-maxContextLength),
+              target_languages: batch,
+            }) },
+          ],
+        };
+        const response = await post(fetcher, url,
+          { 'Content-Type': 'application/json', ...compatibleAuth(key, env.MT_LLM_AUTH_HEADER) },
+          JSON.stringify(body), signal);
+        const content = response.choices?.[0]?.message?.content;
+        if (typeof content !== 'string') throw new Error('Das LLM hat keinen Text zurückgegeben.');
+        const json = content.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1');
+        const { translations } = JSON.parse(json);
+        if (!translations || typeof translations !== 'object') throw new Error('Die LLM-Übersetzungen fehlen.');
+        const byCode = new Map(Object.entries(translations).map(([code, value]) => [code.toLowerCase(), value]));
+        return Object.fromEntries(batch.map(code => [code, byCode.get(code.toLowerCase())])
+          .filter(([, value]) => typeof value === 'string' && value.trim()).map(([code, value]) => [code, value.trim()]));
+      });
     },
   };
 }
@@ -56,29 +84,50 @@ const demo = {
   uk: ['Ласкаво просимо на богослужіння.', 'Сьогодні ми говоримо про надію.', 'Ми раді, що ви тут.'],
 };
 
+export class MissingProviderSetting extends Error {}
+
 function required(env, name) {
-  if (!env[name]) throw new Error(`Bitte ${name} konfigurieren.`);
+  if (!env[name]) throw new MissingProviderSetting(`Bitte ${name} konfigurieren.`);
   return env[name];
 }
 
-async function post(fetcher, url, headers, body, signal) {
+async function postResponse(fetcher, url, headers, body, signal) {
   const response = await fetcher(url, {
     method: 'POST', headers, body,
     signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
     redirect: 'error',
   });
-  if (!response.ok) throw new Error(`Anbieter antwortet mit HTTP ${response.status}.`);
-  return response.json();
+  if (!response.ok) throw new ProviderHttpError(response);
+  return response;
 }
 
-function multipartTranscription(fetcher, { endpoint, key, model, name = model, authHeader, language }) {
+async function post(fetcher, url, headers, body, signal) {
+  return (await postResponse(fetcher, url, headers, body, signal)).json();
+}
+
+function azureSynthesis(env, fetcher) {
+  const url = `${env.AZURE_SPEECH_ENDPOINT.replace(/\/+$/, '')}/tts/cognitiveservices/v1`;
+  return async ({ text, locale, signal }) => {
+    const escaped = text.replace(/[&<>]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]);
+    const body = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${locale}"><voice name="en-US-EmmaMultilingualNeural"><lang xml:lang="${locale}">${escaped}</lang></voice></speak>`;
+    const response = await postResponse(fetcher, url, {
+      'Ocp-Apim-Subscription-Key': env.AZURE_SPEECH_KEY,
+      'Content-Type': 'application/ssml+xml',
+      'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3',
+      'User-Agent': 'Kirche Live',
+    }, body, signal);
+    return Buffer.from(await response.arrayBuffer());
+  };
+}
+
+function multipartTranscription(fetcher, { endpoint, key, model, name = model, authHeader, language, languageField = 'language' }) {
   return {
     name,
     async run({ audio, source, signal }) {
       const form = new FormData();
       form.set('file', new Blob([audio], { type: 'audio/wav' }), 'clip.wav');
       form.set('model', model);
-      if (language !== 'auto') form.set('language', language || source.split('-')[0]);
+      if (language !== 'auto') form.set(languageField, language || source.split('-')[0]);
       const result = await post(fetcher, `${endpoint}/audio/transcriptions`, compatibleAuth(key, authHeader), form, signal);
       if (typeof result.text !== 'string') throw new Error('Unerwartete Antwort der Transkription.');
       return result.text.trim();
@@ -106,6 +155,10 @@ export function createProviders(env, fetcher = fetch) {
 
   const stt = env.STT_PROVIDER || 'azure-mai';
   const mt = env.MT_PROVIDER || 'azure-translator';
+  const llmEndpoint = (env.MT_LLM_BASE_URL || openAIEndpoint).replace(/\/+$/, '');
+  const llmName = `${llmEndpoint === openAIEndpoint ? 'OpenAI' : 'LLM'} · ${env.MT_LLM_MODEL}`;
+  const openAIKey = env.OPENAI_STT_API_KEY || env.OPENAI_API_KEY ||
+    (llmEndpoint === openAIEndpoint ? env.MT_LLM_API_KEY : undefined);
   const adapters = {
     'azure-mai': () => {
       const endpoint = required(env, 'AZURE_SPEECH_ENDPOINT').replace(/\/$/, '');
@@ -133,6 +186,13 @@ export function createProviders(env, fetcher = fetch) {
       model: 'whisper-large-v3-turbo',
       name: 'Groq Whisper Large v3 Turbo',
     }),
+    openai: () => multipartTranscription(fetcher, {
+      endpoint: openAIEndpoint,
+      key: openAIKey || required(env, 'OPENAI_STT_API_KEY'),
+      model: 'gpt-transcribe',
+      name: 'OpenAI GPT-Transcribe',
+      languageField: 'languages[]',
+    }),
     'openai-compatible': () => multipartTranscription(fetcher, {
       endpoint: required(env, 'STT_BASE_URL').replace(/\/$/, ''),
       model: required(env, 'STT_MODEL'),
@@ -143,7 +203,7 @@ export function createProviders(env, fetcher = fetch) {
   };
 
   const translators = {
-    llm: () => llmTranslation(env, fetcher),
+    llm: () => llmTranslation(env, fetcher, llmName),
     'azure-translator': () => {
       const url = new URL('/translate', env.AZURE_TRANSLATOR_ENDPOINT || 'https://api.cognitive.microsofttranslator.com');
       const headers = {
@@ -153,14 +213,18 @@ export function createProviders(env, fetcher = fetch) {
       if (env.AZURE_TRANSLATOR_REGION) headers['Ocp-Apim-Subscription-Region'] = env.AZURE_TRANSLATOR_REGION;
       return {
         name: 'Azure Translator',
-        async run({ text, source, targets, signal }) {
-          const requestUrl = new URL(url);
-          requestUrl.searchParams.set('api-version', '3.0');
-          requestUrl.searchParams.set('from', source);
-          for (const target of targets) requestUrl.searchParams.append('to', target);
-          const result = await post(fetcher, requestUrl, headers, JSON.stringify([{ Text: text }]), signal);
-          if (!Array.isArray(result[0]?.translations)) throw new Error('Unerwartete Antwort der Übersetzung.');
-          return Object.fromEntries(result[0].translations.map(({ to, text: translated }) => [to, translated]));
+        run({ text, source, targets, signal }) {
+          const limit = Math.max(1, Math.floor(50_000 / Math.max(1, text.length)));
+          return translateBatches(targets, limit, async batch => {
+            const requestUrl = new URL(url);
+            requestUrl.searchParams.set('api-version', '3.0');
+            requestUrl.searchParams.set('from', source);
+            for (const target of batch) requestUrl.searchParams.append('to', target);
+            const result = await post(fetcher, requestUrl, headers, JSON.stringify([{ Text: text }]), signal);
+            if (!Array.isArray(result[0]?.translations)) throw new Error('Unerwartete Antwort der Übersetzung.');
+            const byCode = new Map(result[0].translations.map(({ to, text: translated }) => [to.toLowerCase(), translated]));
+            return Object.fromEntries(batch.filter(code => byCode.has(code.toLowerCase())).map(code => [code, byCode.get(code.toLowerCase())]));
+          });
         },
       };
     },
@@ -185,12 +249,19 @@ export function createProviders(env, fetcher = fetch) {
 
   if (!Object.hasOwn(adapters, stt) || !Object.hasOwn(translators, mt)) throw new Error('Unbekannter Anbieter in STT_PROVIDER oder MT_PROVIDER.');
   const speech = adapters[stt]();
+  const speechOptions = { [stt]: speech };
+  if (stt !== 'openai' && openAIKey) speechOptions.openai = adapters.openai();
+  if (stt === 'openai' && env.AZURE_SPEECH_ENDPOINT && env.AZURE_SPEECH_KEY) speechOptions['azure-mai'] = adapters['azure-mai']();
   const translation = translators[mt]();
-  const compare = env.AZURE_TRANSLATOR_KEY && env.MT_LLM_API_KEY && env.MT_LLM_MODEL
+  const translationOptions = { [mt]: translation };
+  if (mt !== 'azure-translator' && env.AZURE_TRANSLATOR_KEY) translationOptions['azure-translator'] = translators['azure-translator']();
+  if (mt !== 'llm' && env.MT_LLM_API_KEY && env.MT_LLM_MODEL) {
+    let llm;
+    translationOptions.llm = { name: llmName, run: params => (llm ??= translators.llm()).run(params) };
+  }
+  const compare = translationOptions['azure-translator'] && translationOptions.llm
     ? async params => {
-      const azure = translators['azure-translator']();
-      const llm = translators.llm();
-      return Promise.all([azure, llm].map(async provider => {
+      return Promise.all([translationOptions['azure-translator'], translationOptions.llm].map(async provider => {
         const start = performance.now();
         try {
           const result = await provider.run(params);
@@ -207,5 +278,18 @@ export function createProviders(env, fetcher = fetch) {
       }));
     }
     : undefined;
-  return { mode, sttName: speech.name, mtName: translation.name, transcribe: speech.run, translate: translation.run, compare };
+  const synthesize = env.AZURE_SPEECH_ENDPOINT && env.AZURE_SPEECH_KEY ? azureSynthesis(env, fetcher) : undefined;
+  const speechKey = env.OPENAI_API_KEY || (llmEndpoint === openAIEndpoint ? env.MT_LLM_API_KEY : undefined) || env.OPENAI_STT_API_KEY;
+  const guestSpeech = speechKey || synthesize ? async params => {
+    if (speechKey) {
+      try {
+        return { audio: await openaiSpeech(speechKey, params), type: 'audio/wav' };
+      } catch (error) {
+        if (!synthesize || params.signal.aborted) throw error;
+        console.error('OpenAI-Sprachausgabe fehlgeschlagen:', error.name);
+      }
+    }
+    return { audio: await synthesize(params), type: 'audio/mpeg' };
+  } : undefined;
+  return { mode, sttName: speech.name, speechOptions, mtName: translation.name, translationOptions, transcribe: speech.run, translate: translation.run, compare, synthesize, guestSpeech };
 }

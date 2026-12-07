@@ -1,6 +1,6 @@
 # Kirche Live
 
-Eine selbst betreibbare Web-App für übersetzte Untertitel im Gottesdienst. Die Technik wählt am Computer den Mischpult- oder Mikrofoneingang. Gäste öffnen den QR-Code auf ihrem Handy und wählen eine Sprache. Falls ihr Browser eine passende lokale Stimme hat, können sie sich die Untertitel vorlesen lassen.
+Eine selbst betreibbare Web-App für übersetzte Untertitel im Gottesdienst. Die Technik wählt am Computer den Mischpult- oder Mikrofoneingang. Gäste öffnen den QR-Code auf ihrem Handy und tippen eine Sprache ein. Mit **Vorlesen einschalten** hören sie neu eintreffende Untertitel in dieser Sprache. Ein Klick auf einen übersetzten Abschnitt startet das Vorlesen an dieser Stelle und liest danach weiter. Der Server erzeugt die KI-Stimme mit dem hinterlegten OpenAI-Schlüssel oder mit Azure Speech. Ohne serverseitige Sprachausgabe verwendet der Browser eine passende lokale Stimme, falls verfügbar.
 
 ## Android-Handy als Tischdolmetscher
 
@@ -39,7 +39,7 @@ cp .env.example .env
 npm start
 ```
 
-Öffne [die Technikansicht](http://localhost:3000), starte die Demo mit dem Kennwort `demo` und öffne die Publikumsansicht. **Beispielsatz senden** speist einen Beispielsatz samt Beispielübersetzungen ein. Die Demo braucht weder Mikrofon noch API-Schlüssel.
+Öffne [die Technikansicht](http://localhost:3000), entsperre sie mit dem Kennwort `demo` und starte die Aufnahme. Öffne die Publikumsansicht und wähle dort die Zielsprache. **Beispielsatz senden** speist einen Beispielsatz ein. Die Demo braucht weder Mikrofon noch API-Schlüssel.
 
 ## Sprachprobe mit Groq und Azure Translator F0
 
@@ -58,29 +58,39 @@ AZURE_TRANSLATOR_KEY=hier-den-azure-translator-schluessel-eintragen
 # AZURE_TRANSLATOR_REGION=westeurope
 ```
 
-Starte Kirche Live neu und öffne [die Technikansicht](http://localhost:3000). Wähle unter **Audioeingang** das Mikrofon oder den Mischpulteingang, starte die Übertragung und öffne die Publikumsansicht. Sprich oder spiele 30–60 Sekunden ein. Wenn Gäste mit einem anderen Gerät teilnehmen, muss der Raum über die unter [Mischpultbetrieb](#mit-dem-mischpult-verbinden) beschriebene HTTPS-Adresse erreichbar sein.
+Starte Kirche Live neu und öffne [die Technikansicht](http://localhost:3000). Wähle unter **Audioeingang** das Mikrofon oder den Mischpulteingang. Starte die Aufnahme, öffne die Publikumsansicht und wähle dort eine Zielsprache. Sprich oder spiele 30–60 Sekunden ein.
 
-Groq verarbeitet in diesem Profil WAV-Abschnitte von etwa fünf Sekunden. Bei kostenpflichtiger Nutzung gilt bei Groq eine Mindestabrechnung von zehn Sekunden je Anfrage. Für Azure Translator wird F0 beim Anlegen der Azure-Ressource ausgewählt. F0 umfasst bis zu zwei Millionen Zeichen pro Monat. [Groq Audio-Dokumentation](https://console.groq.com/docs/speech-to-text) · [Azure Translator F0](https://azure.microsoft.com/de-de/pricing/details/translator/)
+Bei kostenpflichtiger Nutzung gilt bei Groq eine Mindestabrechnung von zehn Sekunden je Anfrage. Für Azure Translator wird F0 beim Anlegen der Azure-Ressource ausgewählt. F0 umfasst bis zu zwei Millionen Zeichen pro Monat. [Groq Audio-Dokumentation](https://console.groq.com/docs/speech-to-text) · [Azure Translator F0](https://azure.microsoft.com/de-de/pricing/details/translator/)
 
 ## Mit dem Mischpult verbinden
 
 1. Für MAI Transcribe 2.5 lege eine Azure-Speech-Ressource in einer unterstützten Region und eine Azure-Translator-Ressource an. Trage die Schlüssel, den Speech-Endpunkt und gegebenenfalls die Translator-Region in `.env` ein. Alternativ übernimm die Konfiguration der [Sprachprobe mit Groq](#sprachprobe-mit-groq-und-azure-translator-f0). Setze `APP_MODE=live` und ein zufälliges Technikkennwort mit mindestens 16 ASCII-Zeichen.
-2. Starte einen Node-Prozess hinter einem HTTPS-Reverse-Proxy. Setze `PUBLIC_URL` auf die HTTPS-Adresse, die der Technikrechner und die Handys der Gemeinde erreichen. Der Proxy muss Server-Sent Events ungepuffert weiterreichen. GitHub Pages kann den Node-Server nicht ausführen.
-3. Schließe das Mischpult als USB-Audioquelle oder über ein Audiointerface an. Wähle den Eingang in der Technikansicht, stelle Quell- und Zielsprachen ein und prüfe den Mikrofonpegel. Teste die Übersetzung am Handy mit dem echten Mischpultsignal.
-4. Zeige den QR-Code während der Übertragung. **Beenden** stoppt die Aufnahme und schließt den Raum nach den verbleibenden Abschnitten.
+2. Für Gäste im selben Netz setze `HOST=0.0.0.0` und öffne die Technikansicht über `localhost` auf dem Aufnahmerechner. Der Publikumslink verwendet dessen lokale IP-Adresse. Bei mehreren Netzschnittstellen oder einer festen Adresse kannst du in `PUBLIC_URL` zum Beispiel `http://192.168.1.20:3000` eintragen. Bei einem HTTPS-Reverse-Proxy setze die erreichbare HTTPS-Adresse und leite Server-Sent Events ungepuffert weiter.
+3. Schließe das Mischpult als USB-Audioquelle oder über ein Audiointerface an. Klappe **Audioeingang** auf, erteile die Mikrofonfreigabe und prüfe den Pegel am ausgewählten Eingang. Die Technik wählt die Ausgangssprache beim Anlegen der Sitzung. Die Gäste wählen ihre Zielsprachen.
+4. Teile den festen Link unter **Link für die Gemeinde** oder den QR-Code im Kopf. Der rote Knopf startet und stoppt die Aufnahme in derselben Sitzung. Nach dem Stoppen bleibt sie sichtbar.
 
-Die App sendet ungefähr fünf Sekunden lange WAV-Abschnitte an den gewählten Transkriptionsanbieter. Zu den fünf Sekunden kommen die Dauer der Anbieteranfragen und bei hoher Last Wartezeit hinzu. Abschnittsgrenzen können Wörter trennen. Stille Abschnitte werden verworfen. Bei anhaltender Überlastung kann die App Abschnitte überspringen und zeigt das in der Technikansicht an.
+**Aufnahme starten** nimmt vom gewählten Eingang auf. Die App sammelt kurze Sprechpausen im selben WAV-Abschnitt und schickt ihn bei einer längeren Pause oder spätestens nach acht Sekunden zur Transkription. Bei durchgehendem Sprechen kann die Acht-Sekunden-Grenze ein Wort trennen. Stille wird weitgehend verworfen. Bei anhaltender Überlastung kann die App live Abschnitte überspringen und zeigt das in der Technikansicht an.
 
-Ein Prozess bedient einen Gottesdienst gleichzeitig und bis zu 250 gleichzeitige Verbindungen, einschließlich Technikansicht. Der Raum endet durch die Technik, nach längerer fehlender Verbindung oder beim konfigurierten Zeitlimit. Gäste brauchen kein Konto. Wer den zufällig erzeugten Raumlink kennt, kann während des Gottesdienstes mitlesen. Die App hält die letzten 40 Abschnitte im Arbeitsspeicher und verwirft sie nach der Übertragung. In der Standardkonfiguration verarbeitet Azure das Audio und den Text. Prüft vor dem Einsatz die für eure Gemeinde geltenden Einwilligungen und eure Anbietervereinbarungen.
+Gäste wählen die Live-Zielsprache selbst. Der Katalog umfasst im Live-Modus mehr als 150 Zielsprachen und lässt sich nach Name, Eigenbezeichnung oder Sprachcode durchsuchen. Nach der Wahl beginnt die Übersetzung beim nächsten vom Server angenommenen Abschnitt. Die Publikumsansicht sendet alle zehn Sekunden einen Ping. Eine Sprache fällt nach 30 Sekunden ohne Ping des letzten Gasts aus der Übersetzung. Das Original und alle für den Abschnitt bereits angefragten Übersetzungen erscheinen nebeneinander in der Technikansicht. [OpenSpec-Anforderungen](openspec/specs/audience-translation/spec.md)
+
+**Audiodatei hochladen** hängt Dateien wie WAV oder MP3 bis 50 MB an die gewählte Sitzung an. Der Browser kürzt stille Stellen vor dem Senden. Auch beim Upload bestimmen die Gäste, welche neuen Abschnitte in welche Sprachen übersetzt werden. Die Technikansicht zeigt Original und gewählte Übersetzung nebeneinander. Ein Klick auf Original oder Übersetzung spielt den gespeicherten Ausschnitt ab oder erzeugt die Vorlesedatei. Der separate Dateiplayer gibt im selben Tab die vollständige Upload-Datei wieder.
+
+Sitzungen liegen mit ihren Audioabschnitten, Transkripten, Übersetzungen und erzeugten Vorlesedateien in `.kirche-live/sessions.sqlite`. Nach einem Neustart wartet `/listen`, bis die Technik unter **Sitzung** ein Archiv auswählt oder eine neue Sitzung anlegt. Aufnahmen können an jede ausgewählte Sitzung angehängt werden. Das Technikkennwort gilt jeweils für den geöffneten Technik-Tab. Die App selbst und das Archiv laufen lokal, während die gewählten Cloud-Anbieter die eingesendeten Audio- und Textabschnitte verarbeiten. [OpenSpec-Sitzungen](openspec/specs/operator-sessions/spec.md)
 
 ## Anbieter wechseln
 
+In der Technikansicht kannst du mit dem Technikkennwort **Anbieterschlüssel** öffnen und die Schlüssel für OpenAI, Azure Speech und Azure Translator speichern. Für Azure Speech kannst du die Ressourcenadresse und für Azure Translator die Region eintragen. Bei einer globalen Translator-Ressource bleibt das Regionsfeld leer. Die gespeicherten Werte liegen serverseitig in `.env.provider-credentials.json`, haben Vorrang vor den entsprechenden Werten aus `.env` und gelten für neue Übertragungen ohne Neustart.
+
 | Stufe | Konfiguration | Optionen |
 | --- | --- | --- |
-| Transkription | `STT_PROVIDER` | `azure-mai` mit MAI Transcribe 2.5, `groq` mit Whisper Large v3 Turbo oder `openai-compatible` mit einem kompatiblen Transkriptionsendpunkt |
+| Transkription | `STT_PROVIDER` | `azure-mai` mit MAI Transcribe 2.5, `openai` mit GPT-Transcribe, `groq` mit Whisper Large v3 Turbo oder `openai-compatible` mit einem kompatiblen Transkriptionsendpunkt |
 | Übersetzung | `MT_PROVIDER` | `azure-translator`, `llm` mit OpenAI-kompatiblem Chat-Endpunkt oder `libretranslate` |
 
 Bearbeite die jeweilige Zeile samt Zugangsdaten in `.env` und starte den Server vor dem nächsten Gottesdienst neu. Die andere Stufe behält ihre Konfiguration. Bei LibreTranslate müssen die verwendeten Sprachpaare in der Instanz installiert sein. Für europäisches Portugiesisch wird bei LibreTranslate der allgemeine Sprachcode `pt` verwendet.
+
+Mit einem OpenAI-Schlüssel steht **OpenAI GPT-Transcribe** in der Technikansicht unter **Spracherkennung** für die Live-Aufnahme und den Datei-Upload zur Auswahl. Die App verwendet `OPENAI_STT_API_KEY`, `OPENAI_API_KEY` oder den bereits für `https://api.openai.com/v1` konfigurierten `MT_LLM_API_KEY`. Mit `STT_PROVIDER=openai` ist OpenAI vorausgewählt. [OpenAI GPT-Transcribe](https://developers.openai.com/api/docs/models/gpt-transcribe)
+
+Unter **Übersetzungsanbieter** kannst du pro Übertragung unabhängig von der Spracherkennung zwischen Azure Translator und dem konfigurierten OpenAI-Modell wählen. Die OpenAI-Option erscheint mit `MT_LLM_API_KEY` und `MT_LLM_MODEL`. `MT_PROVIDER` legt die Vorauswahl fest. Beide Optionen übersetzen das Transkript in die gewählten Zielsprachen.
 
 Neue Adapter werden in [providers.js](providers.js) registriert. Die Transkription nimmt einen WAV-Abschnitt mit gewählter Ausgangssprache und liefert Text. Die Übersetzung nimmt Text und Zielsprachen und liefert eine Zuordnung von Sprachcode zu Übersetzung. Fehlt eine Übersetzung, sehen Gäste den gekennzeichneten Originaltext.
 
@@ -106,7 +116,9 @@ Auch die Spracherkennung ist austauschbar. Mit `STT_PROVIDER=openai-compatible` 
 
 ## Kosten abschätzen
 
-Audio wird einmal transkribiert. Die Übersetzung wird pro eingestellter Zielsprache einmal angefragt und an alle Gäste verteilt. Die Technikansicht zeigt die Audiosekunden und Übersetzungszeichen, die die App zur Verarbeitung eingereicht hat. Anbieterabrechnungen können abweichen.
+Audio wird einmal transkribiert. Bei Live-Übertragungen wird jede nachgefragte Sprache pro Abschnitt einmal übersetzt und an alle Gäste verteilt. Die Technikansicht zeigt die Audiosekunden und Übersetzungszeichen, die die App zur Verarbeitung eingereicht hat. Anbieterabrechnungen können abweichen.
+
+**OpenAI-Beispiel vom 7. Dezember 2026.** Für 60 gesendete Audiominuten kostet GPT-Transcribe 0,27 USD. Ein Testabschnitt mit drei Zielsprachen und 1’200 Zeichen vorherigem Kontext benötigte mit GPT-6 Luna 384 Eingabe- und 250 Ausgabetokens. Bei 450 bis 720 vergleichbaren Abschnitten ergeben sich rund 0,07 bis 0,12 USD für Textübersetzung. Server-Vorlesen mit GPT-Realtime-2.1 mini kostet zusätzlich rund 0,024 USD pro erzeugter Audiominute für die Audioausgabe. Bei je 60 tatsächlich erzeugten Audiominuten in drei Sprachen sind das 4,32 USD zuzüglich Texttokens. Die Schätzung hängt von Sprechdauer, Sprachen und Nutzung des Vorlesens ab. [GPT-Transcribe](https://developers.openai.com/api/docs/models/gpt-transcribe) · [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) · [GPT-Realtime-2.1 mini](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini) · [Realtime-Tokenabrechnung](https://developers.openai.com/api/docs/guides/voice-latency-cost?voice-api=realtime)
 
 Beispiel mit acht abgerechneten Audiostunden pro Monat, 45.000 Zeichen pro Stunde und drei Zielsprachen. Das ergibt 1,08 Millionen Übersetzungszeichen. Beim veröffentlichten Aktionspreis von 0,10 USD pro Audiostunde wären das etwa 0,80 USD für Transkription zuzüglich Hosting. Azure-Translator-Kosten fallen in diesem Beispiel nur an, wenn das verfügbare Kontingent des F0-Tarifs bereits verbraucht ist oder ein kostenpflichtiger Tarif genutzt wird. Region, Tarif, Abrechnungsrundung und Preise nach dem Aktionszeitraum können die Rechnung ändern. Legt zum Vergleich die tatsächlichen Anbieterrechnungen und Hostingkosten neben eure bisherigen Ausgaben. [Microsoft zum MAI-Preis](https://microsoft.ai/models/mai-transcribe-2-5/) · [Azure-Translator-Tarife](https://azure.microsoft.com/en-us/pricing/details/cognitive-services/translator/)
 

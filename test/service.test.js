@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildServer } from '../server.js';
-import { createProviders } from '../providers.js';
+import { createProviders, ProviderHttpError } from '../providers.js';
 
 async function serve(t, server) {
   server.listen(0, '127.0.0.1');
@@ -25,6 +28,46 @@ function start(request, password, settings = roomSettings) {
   });
 }
 
+test('operators can save provider credentials without exposing secrets and use them after restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'kirche-credentials-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, '.env.provider-credentials.json');
+  const env = { APP_MODE: 'live', OPERATOR_PASSWORD: 'testing-password-long' };
+  const request = await serve(t, buildServer(env, undefined, file));
+  const path = '/api/provider-credentials';
+  const headers = { Authorization: `Bearer ${env.OPERATOR_PASSWORD}`, 'Content-Type': 'application/json' };
+  const save = updates => request(path, { method: 'POST', headers, body: JSON.stringify(updates) });
+  assert.equal((await request(path)).status, 401);
+  assert.equal((await request(path, { method: 'POST', body: '{}' })).status, 401);
+  assert.equal((await start(request, env.OPERATOR_PASSWORD)).status, 503);
+  assert.equal((await save({ speechEndpoint: 'http://private.example' })).status, 400);
+
+  const partial = await (await save({ openaiKey: 'example-openai-secret' })).json();
+  assert.equal(partial.config.needsProviderSetup, true);
+  const saved = await (await save({
+    speechEndpoint: 'https://test-speech.cognitiveservices.azure.com',
+    speechKey: 'example-speech-secret', translatorKey: 'example-translator-secret', translatorRegion: 'westeurope',
+  })).json();
+  assert.equal(saved.config.needsProviderSetup, false);
+  assert.deepEqual(saved.config.sttOptions.map(option => option.id), ['azure-mai', 'openai']);
+  assert.deepEqual(saved.config.mtOptions.map(option => option.id), ['azure-translator', 'llm']);
+  assert.doesNotMatch(JSON.stringify(saved), /example-.*-secret/);
+  assert.equal((await start(request, env.OPERATOR_PASSWORD)).status, 201);
+  assert.equal((await save({ openaiKey: ' ', translatorRegion: '' })).status, 200);
+  const stored = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(stored.openaiKey, 'example-openai-secret');
+  assert.equal(stored.translatorRegion, '');
+  if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
+
+  const restarted = await serve(t, buildServer(env, undefined, file));
+  const status = await (await restarted(path, { headers })).json();
+  assert.deepEqual(status, {
+    openaiConfigured: true, speechKeyConfigured: true, translatorKeyConfigured: true,
+    speechEndpoint: stored.speechEndpoint, translatorRegion: '',
+  });
+  assert.equal((await start(restarted, env.OPERATOR_PASSWORD)).status, 201);
+});
+
 async function nextEvent(reader) {
   let pending = '';
   const decoder = new TextDecoder();
@@ -40,6 +83,89 @@ async function nextEvent(reader) {
     return { event: event.slice(7), data: JSON.parse(data.slice(6)) };
   };
 }
+
+test('OS-02–OS-04, LT-04 local sessions keep audio, language history and speech across pause and restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'kirche-sessions-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const database = join(directory, 'sessions.sqlite');
+  const env = { OPERATOR_PASSWORD: 'testing-password-long' };
+  let synthesisCalls = 0;
+  let failTranscriptionAt;
+  const providers = {
+    mode: 'live', sttName: 'STT', mtName: 'MT',
+    async transcribe({ index }) {
+      if (index === failTranscriptionAt) throw new ProviderHttpError(new Response(null, { status: 429 }));
+      return `Original ${index}`;
+    },
+    async translate({ targets }) { return Object.fromEntries(targets.map(code => [code, 'Translated'])); },
+    async guestSpeech() {
+      synthesisCalls++;
+      return { audio: Buffer.from('synthesized audio'), type: 'audio/wav' };
+    },
+  };
+  const first = await serve(t, buildServer(env, providers, undefined, database));
+  const authorization = { Authorization: `Bearer ${env.OPERATOR_PASSWORD}` };
+  const send = (request, path, data = {}) => request(path, {
+    method: 'POST', headers: { ...authorization, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  });
+  const waiting = await first('/api/live/events');
+  const read = await nextEvent(waiting.body.getReader());
+  assert.equal((await read()).data.status, 'waiting');
+  const created = await send(first, '/api/sessions', { source: 'de' });
+  assert.equal(created.status, 201);
+  const { id } = await created.json();
+  const selected = (await read()).data;
+  assert.equal(selected.id, id);
+  assert.equal(selected.recording, false);
+  const path = `/api/room/${id}`;
+  const clip = (request, index) => request(path + '/clip', {
+    method: 'POST', body: sampleWav(), headers: { ...authorization, 'X-Clip-Index': String(index) },
+  });
+  assert.equal((await clip(first, 0)).status, 409);
+  assert.equal((await send(first, path + '/record', { audioFile: true })).status, 200);
+  assert.deepEqual((await (await clip(first, 0)).json()).caption.translations, {});
+  const ping = language => send(first, path + '/audience', { listener: 'a'.repeat(32), language, sequence: language ? 1 : 2 });
+  assert.equal((await ping('en')).status, 200);
+  assert.deepEqual((await (await clip(first, 1)).json()).caption.translations, { en: 'Translated' });
+  const speechPath = path + '/speech?index=1&language=en';
+  assert.equal(await (await first(speechPath)).text(), 'synthesized audio');
+  assert.equal((await ping(null)).status, 200);
+  await send(first, path + '/end');
+  const saved = await (await first('/api/sessions', { headers: authorization })).json();
+  assert.deepEqual(saved.selected.activeLanguages, []);
+  assert.deepEqual(saved.selected.languages, ['en']);
+  assert.equal(saved.sessions[0].clips, 2);
+
+  const second = await serve(t, buildServer(env, providers, undefined, database));
+  const restarted = await (await second('/api/sessions', { headers: authorization })).json();
+  assert.equal(restarted.selected, null);
+  assert.equal(restarted.sessions[0].id, id);
+  assert.equal((await second(speechPath)).status, 404);
+  assert.equal((await send(second, `/api/sessions/${id}/select`)).status, 200);
+  assert.equal(await (await second(speechPath)).text(), 'synthesized audio');
+  assert.equal(synthesisCalls, 1);
+  const audio = `/api/sessions/${id}/audio/0`;
+  assert.equal((await second(audio)).status, 401);
+  assert.deepEqual(Buffer.from(await (await second(audio, { headers: authorization })).arrayBuffer()), sampleWav());
+  const continued = await send(second, path + '/record');
+  assert.equal((await continued.json()).nextIndex, 2);
+  assert.equal((await clip(second, 2)).status, 200);
+  const transcript = await (await second(path + '/transcript')).json();
+  assert.deepEqual(transcript.captions.map(item => item.text), ['Original 0', 'Original 1', 'Original 2']);
+
+  await send(second, path + '/end');
+  await send(second, path + '/record', { audioFile: true });
+  failTranscriptionAt = 3;
+  assert.equal((await clip(second, 3)).status, 429);
+  await send(second, path + '/end');
+  const resumed = await send(second, path + '/record');
+  assert.equal((await resumed.json()).nextIndex, 4);
+  assert.equal((await clip(second, 4)).status, 200);
+  const recovered = await (await second(path + '/transcript')).json();
+  assert.equal(recovered.captions[3].hasAudio, true);
+  assert.equal(recovered.captions[3].text, '');
+  assert.equal(recovered.captions[4].text, 'Original 4');
+});
 
 test('demo shares only an authorized room and sends ordered, deduplicated captions', { timeout: 5000 }, async t => {
   const request = await serve(t, buildServer({}));
@@ -97,7 +223,7 @@ function sampleWav() {
   return body;
 }
 
-test('live pipeline keeps the original on a translation failure and counts one upload', { timeout: 5000 }, async t => {
+test('LT-04 file processing translates for the operator and retains the original on a translation failure', { timeout: 5000 }, async t => {
   const env = { OPERATOR_PASSWORD: 'testing-password-long' };
   let calls = 0;
   const providers = {
@@ -112,7 +238,7 @@ test('live pipeline keeps the original on a translation failure and counts one u
     },
   };
   const request = await serve(t, buildServer(env, providers));
-  const { id } = await (await start(request, env.OPERATOR_PASSWORD)).json();
+  const { id } = await (await start(request, env.OPERATOR_PASSWORD, { ...roomSettings, audioFile: true })).json();
   const path = `/api/room/${id}`;
   const clip = body => request(path + '/clip', {
     method: 'POST', body, headers: { Authorization: `Bearer ${env.OPERATOR_PASSWORD}`, 'X-Clip-Index': '0' },
@@ -120,6 +246,8 @@ test('live pipeline keeps the original on a translation failure and counts one u
   assert.equal((await clip(Buffer.from('junk'))).status, 400);
   const result = await (await clip(sampleWav())).json();
   assert.match(result.issue, /Originaltext/);
+  assert.equal(result.issueStage, 'translation');
+  assert.deepEqual(result.caption, { index: 0, text: 'Guten Tag', translations: { en: 'Hello' } });
   assert.equal((await clip(sampleWav())).status, 200);
   assert.equal(calls, 1);
   const response = await request(path + '/events');
@@ -128,6 +256,147 @@ test('live pipeline keeps the original on a translation failure and counts one u
   assert.equal(data.seconds, 0.1);
   assert.equal(data.characters, 18);
   assert.deepEqual(data.captions, [{ index: 0, text: 'Guten Tag', translations: { en: 'Hello' } }]);
+});
+
+test('LT-01–LT-03 live subtitles follow audience leases without translating earlier audio', { timeout: 5000 }, async t => {
+  const env = { OPERATOR_PASSWORD: 'testing-password-long' };
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const transcribed = [];
+  const translated = [];
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const providers = {
+    mode: 'live', sttName: 'Test STT', mtName: 'Test MT',
+    async transcribe({ index }) {
+      transcribed.push(index);
+      if (index === 1) {
+        entered.resolve();
+        await release.promise;
+      }
+      return 'Hallo';
+    },
+    async translate({ index, targets }) {
+      translated.push({ index, targets: [...targets].sort() });
+      const examples = { en: 'Hello', fr: 'Bonjour', ja: 'こんにちは' };
+      return Object.fromEntries(targets.map(code => [code, examples[code]]));
+    },
+  };
+  const request = await serve(t, buildServer(env, providers));
+  const room = await (await start(request, env.OPERATOR_PASSWORD, { source: 'de', audienceTranslation: true })).json();
+  assert.equal(room.audienceTranslation, true);
+  assert.ok(room.targets.length >= 100);
+  assert.ok(room.targets.includes('ja') && room.targets.includes('zh-Hant'));
+  const path = `/api/room/${room.id}`;
+  const clip = index => request(path + '/clip', {
+    method: 'POST', body: sampleWav(),
+    headers: { Authorization: `Bearer ${env.OPERATOR_PASSWORD}`, 'X-Clip-Index': String(index) },
+  });
+  const ping = async (listener, language, sequence) => {
+    const response = await request(path + '/audience', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ listener: listener.repeat(32), language, sequence }),
+    });
+    assert.equal(response.status, 200);
+    return (await response.json()).fromIndex;
+  };
+
+  assert.equal((await clip(0)).status, 200);
+  const inFlight = clip(1);
+  await entered.promise;
+  try {
+    assert.equal(await ping('a', 'en', 1), 2);
+  } finally {
+    release.resolve();
+  }
+  assert.equal((await inFlight).status, 200);
+  assert.equal(await ping('b', 'en', 1), 2);
+  assert.equal(await ping('c', 'ja', 1), 2);
+  assert.equal((await clip(2)).status, 200);
+  assert.equal(await ping('a', 'fr', 2), 3);
+  assert.equal(await ping('a', 'en', 1), 3, 'An older packet must not bring back the old language');
+  assert.equal((await clip(3)).status, 200);
+  now += 20_000;
+  assert.equal(await ping('a', 'fr', 3), 3);
+  now += 10_001;
+  assert.equal((await clip(4)).status, 200);
+  assert.equal(await ping('a', null, 4), null);
+  assert.equal(await ping('a', 'fr', 3), null);
+  assert.equal((await clip(5)).status, 200);
+
+  assert.deepEqual(transcribed, [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(translated, [
+    { index: 2, targets: ['en', 'ja'] }, { index: 3, targets: ['en', 'fr', 'ja'] }, { index: 4, targets: ['fr'] },
+  ]);
+  const events = await request(path + '/events');
+  const read = await nextEvent(events.body.getReader());
+  const { data } = await read();
+  assert.equal(data.characters, 30);
+  assert.deepEqual(data.captions.map(({ translations }) => translations), [
+    {}, {}, { en: 'Hello', ja: 'こんにちは' }, { en: 'Hello', fr: 'Bonjour', ja: 'こんにちは' }, { fr: 'Bonjour' }, {},
+  ]);
+});
+
+test('LT-02 multiple destination languages are split into provider batches', async () => {
+  const targets = ['en', 'fr', 'ja', 'zh-Hant', 'ar', 'fi', 'ko', 'es', 'he', 'hi', 'vi', 'th', 'sw'];
+  const env = {
+    APP_MODE: 'live', STT_PROVIDER: 'groq', GROQ_API_KEY: 'example',
+    AZURE_TRANSLATOR_KEY: 'example', MT_LLM_MODEL: 'gpt-test', MT_LLM_API_KEY: 'example',
+  };
+  const azureBatches = [];
+  const llmBatches = [];
+  const providers = createProviders(env, async (url, options) => {
+    const destination = new URL(url);
+    if (destination.pathname === '/translate') {
+      const targets = destination.searchParams.getAll('to');
+      azureBatches.push(targets.length);
+      assert.ok(JSON.parse(options.body)[0].Text.length * targets.length <= 50_000);
+      return Response.json([{ translations: targets.map(to => ({ to: to.toLowerCase(), text: 'übersetzt' })) }]);
+    }
+    const { target_languages: targets } = JSON.parse(JSON.parse(options.body).messages[1].content);
+    llmBatches.push(targets.length);
+    const translations = Object.fromEntries(targets.map(code => [code.toLowerCase(), 'übersetzt']));
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ translations }) } }] });
+  });
+  const params = { source: 'de', targets, text: 'a'.repeat(4000), signal: AbortSignal.timeout(5000) };
+  for (const provider of Object.values(providers.translationOptions)) {
+    assert.deepEqual(Object.keys(await provider.run(params)), targets);
+  }
+  assert.deepEqual(azureBatches, [12, 1]);
+  assert.deepEqual(llmBatches, [8, 5]);
+});
+
+test('a throttled file clip can be retried at the same index without double-counting audio', { timeout: 5000 }, async t => {
+  const env = { OPERATOR_PASSWORD: 'testing-password-long' };
+  let attempts = 0;
+  const providers = {
+    mode: 'live', sttName: 'Test STT', mtName: 'Test MT',
+    async transcribe() {
+      if (attempts++ === 0) {
+        throw new ProviderHttpError(new Response(null, { status: 429, headers: { 'Retry-After': '3' } }));
+      }
+      return 'Guten Tag';
+    },
+    async translate() { return { en: 'Hello', fr: 'Bonjour' }; },
+  };
+  const request = await serve(t, buildServer(env, providers));
+  const { id } = await (await start(request, env.OPERATOR_PASSWORD, { ...roomSettings, audioFile: true })).json();
+  const clip = () => request(`/api/room/${id}/clip`, {
+    method: 'POST', body: sampleWav(),
+    headers: { Authorization: `Bearer ${env.OPERATOR_PASSWORD}`, 'X-Clip-Index': '0' },
+  });
+  const limited = await clip();
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get('Retry-After'), '3');
+  assert.match((await limited.json()).error, /Transkriptionsdienst/);
+  const result = await (await clip()).json();
+  assert.equal(result.index, 1);
+  assert.equal(result.caption.translations.en, 'Hello');
+  const { body } = await request(`/api/room/${id}/events`);
+  const read = await nextEvent(body.getReader());
+  const { data } = await read();
+  assert.equal(data.seconds, .1);
+  assert.equal(data.captions.length, 1);
 });
 
 test('Azure adapters send 2.5 WAV clips and a single multi-target request', async () => {
@@ -208,6 +477,132 @@ test('the Groq preset transcribes a clip and delivers Azure translations to the 
   assert.deepEqual((await event()).data.captions, [{
     index: 0, text: 'Guten Tag', translations: { en: 'Hello', fr: 'Bonjour' },
   }]);
+});
+
+test('the OpenAI speech option uses the configured OpenAI key and chosen language for a room', async t => {
+  const env = {
+    APP_MODE: 'live', OPERATOR_PASSWORD: 'testing-password-long',
+    STT_PROVIDER: 'azure-mai', AZURE_SPEECH_KEY: 'speech-key', AZURE_SPEECH_ENDPOINT: 'https://speech.example',
+    AZURE_TRANSLATOR_KEY: 'translator-key', MT_LLM_API_KEY: 'openai-test-key', MT_LLM_BASE_URL: 'https://api.openai.com/v1/',
+  };
+  const request = await serve(t, buildServer(env, createProviders(env, async (url, options) => {
+    if (url === 'https://api.openai.com/v1/audio/transcriptions') {
+      assert.equal(options.headers.Authorization, 'Bearer openai-test-key');
+      assert.equal(options.body.get('model'), 'gpt-transcribe');
+      assert.equal(options.body.get('languages[]'), 'de');
+      assert.deepEqual(Buffer.from(await options.body.get('file').arrayBuffer()), sampleWav());
+      return Response.json({ text: 'Guten Tag' });
+    }
+    assert.equal(new URL(url).origin, 'https://api.cognitive.microsofttranslator.com');
+    return Response.json([{ translations: [{ to: 'en', text: 'Hello' }, { to: 'fr', text: 'Bonjour' }] }]);
+  })));
+  const config = await (await request('/api/config')).json();
+  assert.deepEqual(config.sttOptions.map(option => option.id), ['azure-mai', 'openai']);
+  assert.doesNotMatch(JSON.stringify(config), /openai-test-key/);
+  assert.equal((await start(request, env.OPERATOR_PASSWORD, { ...roomSettings, sttProvider: '__proto__' })).status, 400);
+  const { id } = await (await start(request, env.OPERATOR_PASSWORD, {
+    ...roomSettings, sttProvider: 'openai', audioFile: true,
+  })).json();
+  const response = await request(`/api/room/${id}/clip`, {
+    method: 'POST', body: sampleWav(),
+    headers: { Authorization: `Bearer ${env.OPERATOR_PASSWORD}`, 'X-Clip-Index': '0' },
+  });
+  assert.equal((await response.json()).caption.translations.en, 'Hello');
+
+  const thirdParty = createProviders({ ...env, MT_LLM_BASE_URL: 'https://other.example/v1' });
+  assert.deepEqual(Object.keys(thirdParty.speechOptions), ['azure-mai']);
+});
+
+test('a room selects a text translator independently of speech recognition', async t => {
+  const env = {
+    APP_MODE: 'live', OPERATOR_PASSWORD: 'testing-password-long',
+    AZURE_SPEECH_ENDPOINT: 'https://speech.example', AZURE_SPEECH_KEY: 'azure-speech',
+    AZURE_TRANSLATOR_KEY: 'azure-translator', MT_LLM_API_KEY: 'openai-translation-key', MT_LLM_MODEL: 'test-model',
+  };
+  const calls = [];
+  const providers = createProviders(env, async (url, options) => {
+    calls.push(new URL(url).pathname);
+    if (new URL(url).hostname === 'speech.example') {
+      return Response.json({ combinedPhrases: [{ text: 'Guten Tag' }] });
+    }
+    assert.equal(url, 'https://api.openai.com/v1/chat/completions');
+    const { messages } = JSON.parse(options.body);
+    assert.equal(JSON.parse(messages[1].content).text, 'Guten Tag');
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ translations: { en: 'Hello' } }) } }] });
+  });
+  const request = await serve(t, buildServer(env, providers));
+  const config = await (await request('/api/config')).json();
+  assert.deepEqual(config.mtOptions, [
+    { id: 'azure-translator', name: 'Azure Translator' }, { id: 'llm', name: 'OpenAI · test-model' },
+  ]);
+  assert.doesNotMatch(JSON.stringify(config), /openai-translation-key/);
+
+  const settings = { ...roomSettings, targets: ['en'], sttProvider: 'azure-mai', audioFile: true };
+  assert.equal((await start(request, env.OPERATOR_PASSWORD, { ...settings, mtProvider: '__proto__' })).status, 400);
+  const { id } = await (await start(request, env.OPERATOR_PASSWORD, { ...settings, mtProvider: 'llm' })).json();
+  const response = await request(`/api/room/${id}/clip`, {
+    method: 'POST', body: sampleWav(),
+    headers: { Authorization: `Bearer ${env.OPERATOR_PASSWORD}`, 'X-Clip-Index': '0' },
+  });
+  assert.equal((await response.json()).caption.translations.en, 'Hello');
+  assert.deepEqual(calls, ['/speechtotext/transcriptions:transcribe', '/v1/chat/completions']);
+});
+
+test('section speech synthesis is operator-only and sends literal text in the requested language', async t => {
+  const env = {
+    APP_MODE: 'live', OPERATOR_PASSWORD: 'testing-password-long',
+    AZURE_SPEECH_ENDPOINT: 'https://speech.example', AZURE_SPEECH_KEY: 'azure-speech',
+    AZURE_TRANSLATOR_KEY: 'azure-translator',
+  };
+  const providers = createProviders(env, async (url, options) => {
+    assert.equal(url, 'https://speech.example/tts/cognitiveservices/v1');
+    assert.equal(options.headers['Ocp-Apim-Subscription-Key'], env.AZURE_SPEECH_KEY);
+    assert.match(options.body, /<lang xml:lang="fr-FR">bonjour &amp; &lt;salut&gt;<\/lang>/);
+    return new Response('mp3 bytes');
+  });
+  const request = await serve(t, buildServer(env, providers));
+  const speak = (password, language) => request('/api/speech', {
+    method: 'POST', headers: { Authorization: `Bearer ${password}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'bonjour & <salut>', language }),
+  });
+  assert.equal((await speak('wrong-password', 'fr')).status, 401);
+  assert.equal((await speak(env.OPERATOR_PASSWORD, 'xx')).status, 400);
+  const response = await speak(env.OPERATOR_PASSWORD, 'fr');
+  assert.equal(response.headers.get('content-type'), 'audio/mpeg');
+  assert.equal(await response.text(), 'mp3 bytes');
+});
+
+test('guest speech can only read room captions and shares one synthesis across listeners', async t => {
+  const env = { OPERATOR_PASSWORD: 'testing-password-long' };
+  const calls = [];
+  const providers = {
+    mode: 'live', sttName: 'Test STT', mtName: 'Test MT',
+    async transcribe() { return 'Guten Tag'; },
+    async translate() { return { en: 'Hello' }; },
+    async guestSpeech({ text, locale }) {
+      calls.push({ text, locale });
+      return { audio: Buffer.from('audio bytes'), type: 'audio/wav' };
+    },
+  };
+  const request = await serve(t, buildServer(env, providers));
+  const room = await (await start(request, env.OPERATOR_PASSWORD)).json();
+  assert.equal(room.canSpeakOnServer, true);
+  const path = `/api/room/${room.id}`;
+  const headers = { Authorization: `Bearer ${env.OPERATOR_PASSWORD}`, 'X-Clip-Index': '0' };
+  const speech = (index, language) => request(`${path}/speech?index=${index}&language=${language}&text=ignored`);
+  assert.equal((await speech(0, 'en')).status, 404);
+  assert.equal((await request(path + '/clip', { method: 'POST', body: sampleWav(), headers })).status, 200);
+  assert.equal((await speech(0, 'es')).status, 400);
+  assert.equal((await speech(0, 'fr')).status, 404);
+  assert.equal((await speech(1, 'en')).status, 404);
+  const responses = await Promise.all([speech(0, 'en'), speech(0, 'en')]);
+  for (const response of responses) {
+    assert.equal(response.headers.get('content-type'), 'audio/wav');
+    assert.equal(await response.text(), 'audio bytes');
+  }
+  assert.deepEqual(calls, [{ text: 'Hello', locale: 'en-US' }]);
+  assert.equal((await request(path + '/end', { method: 'POST', headers })).status, 200);
+  assert.equal((await speech(0, 'en')).status, 404);
 });
 
 test('the two alternatives can be configured together and preserve partial translations', async () => {

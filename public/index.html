@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f3ee">
+  <meta name="theme-color" content="#ffffff">
   <title>Kirche Live</title>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
@@ -14,72 +14,128 @@
       <span class="mark" aria-hidden="true">✦</span>
       Kirche Live
     </a>
-    <span class="status" id="connection" role="status">Wird geladen</span>
+    <div class="masthead-actions">
+      <a id="guest-link" href="/listen" target="_blank" rel="noopener" hidden>Link für die Gemeinde</a>
+      <details class="share-popover" id="share-tools" hidden>
+        <summary aria-label="QR-Code für die Gemeinde">QR</summary>
+        <div class="card">
+          <img id="qr" alt="QR-Code zum Mitlesen" width="190" height="190">
+          <button type="button" id="copy" class="secondary">Link kopieren</button>
+          <p id="copy-state" role="status" hidden></p>
+        </div>
+      </details>
+      <span class="status" id="connection" role="status">Wird geladen</span>
+    </div>
   </header>
   <main>
     <p id="fatal" class="alert" role="alert" hidden></p>
     <section id="operator" hidden>
-      <div class="intro">
-        <h1>Gottesdienst<br>übersetzen</h1>
-        <p>Audio vom Mischpult oder Mikrofon erfassen. Die Gemeinde liest über einen Link oder QR-Code mit.</p>
-      </div>
-      <div class="dashboard">
-        <section class="card">
-          <h2>Übertragung</h2>
-          <p class="notice" id="mode"></p>
-          <form id="setup">
-            <fieldset id="settings">
-              <label for="password">Kennwort der Technik</label>
-              <input id="password" type="password" autocomplete="current-password" required maxlength="256">
+      <form id="operator-login" class="card operator-login">
+        <label for="password">Kennwort der Technik</label>
+        <input id="password" type="password" autocomplete="current-password" required maxlength="256">
+        <button type="submit">Entsperren</button>
+        <p id="login-message" class="fine" role="status" hidden></p>
+      </form>
+      <div id="operator-workspace" hidden>
+      <dialog id="session-dialog">
+        <form id="session-form">
+          <h2>Neue Sitzung</h2>
+          <label for="session-source">Ausgangssprache</label>
+          <select id="session-source"></select>
+          <div class="actions">
+            <button type="submit">Sitzung erstellen</button>
+            <button type="button" class="secondary" id="cancel-session">Abbrechen</button>
+          </div>
+          <p id="session-message" class="fine" role="status" hidden></p>
+        </form>
+      </dialog>
+      <section class="card studio" aria-label="Aufnahmesteuerung">
+        <div class="session-picker">
+          <div>
+            <label for="session-select">Sitzung</label>
+            <select id="session-select"><option value="">Sitzung wählen</option></select>
+          </div>
+          <button type="button" class="secondary" id="new-session">Neue Sitzung</button>
+        </div>
+        <p class="notice" id="mode" hidden></p>
+        <form id="setup" class="controls">
+          <fieldset id="settings" class="compact-settings">
+            <div class="compact-control">
               <label for="source">Ausgangssprache</label>
               <select id="source"></select>
-              <fieldset class="nested">
-                <legend>Zielsprachen <small>bis zu fünf</small></legend>
-                <div class="language-grid" id="targets"></div>
-              </fieldset>
-              <div id="audio-options" hidden>
-                <label for="device">Audioeingang</label>
-                <div class="row">
-                  <select id="device"><option value="">Systemstandard</option></select>
-                  <button type="button" id="devices" class="secondary">Geräte laden</button>
-                </div>
-              </div>
-            </fieldset>
-            <div class="actions">
-              <button id="start" type="submit">Übertragung starten</button>
-              <button id="sample" type="button" hidden>Beispielsatz senden</button>
-              <button id="stop" type="button" class="secondary" hidden>Beenden</button>
             </div>
-          </form>
-          <p id="operator-message" class="alert" role="status" hidden></p>
-          <div class="signal" id="meter-panel" hidden>
-            <label for="meter">Mikrofonpegel</label>
-            <meter id="meter" min="0" max="1" value="0"></meter>
-          </div>
-        </section>
-        <aside class="card share">
-          <h2>Link für die Gemeinde</h2>
-          <p id="share-placeholder">Sobald die Übertragung läuft, erscheint hier der QR-Code.</p>
-          <div id="share-active" hidden>
-            <img id="qr" alt="QR-Code zum Mitlesen" width="220" height="220">
-            <div class="actions">
-              <a id="guest-link" class="button secondary" target="_blank" rel="noopener">Publikumsansicht öffnen</a>
-              <button type="button" id="copy" class="secondary">Link kopieren</button>
+            <div id="stt-options" class="compact-control" hidden>
+              <label for="stt-provider">Spracherkennung</label>
+              <select id="stt-provider"></select>
             </div>
-            <p id="copy-state" role="status" hidden></p>
+            <div id="mt-options" class="compact-control" hidden>
+              <label for="mt-provider">Übersetzung</label>
+              <select id="mt-provider"></select>
+            </div>
+            <details id="audio-options" class="audio-picker" hidden>
+              <summary>Audioeingang <span id="device-name">Systemstandard</span></summary>
+              <label for="device" class="sr-only">Audioeingang wählen</label>
+              <select id="device"><option value="">Systemstandard</option></select>
+            </details>
+          </fieldset>
+          <div class="transport">
+            <button id="start" type="submit" class="icon-button record" aria-label="Aufnahme starten" title="Aufnahme starten"><span aria-hidden="true"></span></button>
+            <button id="stop" type="button" class="icon-button record stop" aria-label="Aufnahme stoppen" title="Aufnahme stoppen" hidden><span aria-hidden="true"></span></button>
+            <button id="upload" type="button" class="icon-button secondary upload" aria-label="Audiodatei hochladen" title="Audiodatei hochladen" hidden><span aria-hidden="true">↑</span></button>
+            <input id="audio-file" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.webm,.aac" hidden>
+            <button id="sample" type="button" hidden>Beispielsatz senden</button>
           </div>
-          <dl class="usage">
-            <div><dt>Audio gesendet</dt><dd id="seconds">0 s</dd></div>
-            <div><dt>Zeichen zur Übersetzung</dt><dd id="characters">0</dd></div>
-          </dl>
-          <p id="providers" class="fine"></p>
-        </aside>
-      </div>
-      <section class="card monitor" id="comparison" hidden>
-        <h2>Übersetzungen vergleichen</h2>
+        </form>
+        <div class="signal" id="meter-panel" hidden>
+          <label for="meter">Pegel</label>
+          <meter id="meter" min="0" max="1" value="0"></meter>
+        </div>
+        <div id="file-progress" hidden>
+          <label for="file-meter" id="file-label">Audiodatei wird verarbeitet</label>
+          <progress id="file-meter"></progress>
+        </div>
+        <p id="operator-message" class="alert" role="status" hidden></p>
+        <dl class="studio-summary">
+          <div><dt>Aktive Sprachen</dt><dd id="active-languages">—</dd></div>
+          <div><dt>In dieser Sitzung</dt><dd id="session-languages">—</dd></div>
+          <div><dt>Audio</dt><dd id="seconds">0 s</dd></div>
+          <div><dt>Übersetzungszeichen</dt><dd id="characters">0</dd></div>
+        </dl>
+        <p id="providers" class="sr-only"></p>
+      </section>
+      <details class="card monitor credentials" id="provider-credentials" hidden>
+        <summary>Anbieterschlüssel</summary>
+        <form id="credentials-form" autocomplete="off" hidden>
+          <p>Leere Schlüsselfelder behalten den hinterlegten Schlüssel.</p>
+          <fieldset id="credentials-fields">
+            <label for="openai-key">OpenAI API-Schlüssel</label>
+            <input id="openai-key" type="password" autocomplete="new-password" maxlength="1024">
+
+            <label for="azure-speech-endpoint">Azure Speech Ressourcenadresse</label>
+            <input id="azure-speech-endpoint" type="url" spellcheck="false" maxlength="1024" placeholder="https://deine-ressource.cognitiveservices.azure.com">
+            <label for="azure-speech-key">Azure Speech Schlüssel</label>
+            <input id="azure-speech-key" type="password" autocomplete="new-password" maxlength="1024">
+
+            <label for="azure-translator-key">Azure Translator Schlüssel</label>
+            <input id="azure-translator-key" type="password" autocomplete="new-password" maxlength="1024">
+            <label for="azure-translator-region">Azure Translator Region</label>
+            <input id="azure-translator-region" type="text" spellcheck="false" maxlength="32" placeholder="Leer bei Global">
+            <div class="actions">
+              <button type="submit">Schlüssel speichern</button>
+            </div>
+          </fieldset>
+        </form>
+        <p id="credentials-message" role="status" hidden></p>
+      </details>
+      <details class="card monitor" id="comparison" hidden>
+        <summary>Übersetzungen vergleichen</summary>
         <p>Azure Translator und das LLM erhalten denselben Ausschnitt in den oben gewählten Sprachen. Das LLM kann den vorherigen Kontext berücksichtigen.</p>
-        <p id="comparison-config" class="fine" hidden>Hinterlege in .env einen Azure-Translator-Schlüssel sowie Modell und Schlüssel des LLM.</p>
+        <p id="comparison-config" class="fine" hidden>Hinterlege einen Azure-Translator-Schlüssel und die Zugangsdaten für das LLM.</p>
         <form id="comparison-form" hidden>
+          <fieldset class="nested" id="fixed-targets">
+            <legend>Zielsprachen für den Vergleich</legend>
+            <div class="language-grid" id="targets"></div>
+          </fieldset>
           <label for="comparison-text">Neuer Transkriptausschnitt</label>
           <textarea id="comparison-text" required rows="3" maxlength="1800"></textarea>
           <label for="comparison-context">Vorheriger Kontext (optional)</label>
@@ -90,23 +146,48 @@
         </form>
         <p id="comparison-status" role="status" hidden></p>
         <div class="comparison-results" id="comparison-results"></div>
+      </details>
+      <section class="card monitor" id="operator-results" aria-labelledby="results-title" hidden>
+        <h2 id="results-title">Original und Übersetzung</h2>
+        <div id="file-playback" hidden>
+          <p id="file-name" class="fine"></p>
+          <audio id="file-player" controls preload="metadata" aria-label="Originalaufnahme"></audio>
+          <p id="file-playback-error" class="fine" role="status" hidden></p>
+          <p id="file-summary" class="fine" role="status" hidden></p>
+        </div>
+        <div class="segment-player">
+          <button type="button" class="secondary" id="stop-segment" hidden>Wiedergabe stoppen</button>
+          <p id="segment-status" class="fine" role="status" hidden></p>
+        </div>
+        <p id="results-waiting" role="status">Warte auf den ersten Abschnitt.</p>
+        <table class="transcript" id="result-table" aria-label="Original und Übersetzung" hidden>
+          <thead>
+            <tr>
+              <th scope="col" id="result-original">Original</th>
+              <th scope="col">Übersetzungen</th>
+            </tr>
+          </thead>
+          <tbody id="result-rows"></tbody>
+        </table>
       </section>
-      <section class="card monitor" id="monitor" hidden>
-        <h2>Erkanntes Original</h2>
-        <p id="original" dir="auto">Warte auf den ersten Abschnitt.</p>
-      </section>
+      </div>
     </section>
     <section id="guest" hidden>
       <div class="intro">
-        <h1>Gottesdienst<br>mitlesen</h1>
+        <h1>Gottesdienst mitlesen</h1>
         <p id="guest-message" role="status">Verbindung wird aufgebaut …</p>
       </div>
       <section class="card guest-card" aria-label="Live-Untertitel">
         <div class="guest-tools" id="guest-tools" hidden>
-          <label for="guest-language">Sprache</label>
-          <select id="guest-language"></select>
+          <div class="guest-language-tools">
+            <label for="guest-language-search">Sprache eingeben</label>
+            <input type="search" id="guest-language-search" autocomplete="off" spellcheck="false" placeholder="z. B. Japanisch oder ja" aria-describedby="guest-current-language">
+            <p id="guest-current-language" class="fine" role="status"></p>
+            <ul id="guest-language-matches" aria-label="Passende Sprachen" hidden></ul>
+          </div>
           <button id="speak" type="button" class="secondary" aria-pressed="false" hidden>Vorlesen einschalten</button>
         </div>
+        <p id="guest-language-empty" class="fine" role="status" hidden>Keine passende Sprache gefunden.</p>
         <p id="speech-status" class="fine" role="status" hidden></p>
         <p id="empty" class="empty">Die Untertitel erscheinen hier, sobald jemand spricht.</p>
         <div id="captions" class="captions" role="log" aria-label="Untertitel" aria-live="polite"></div>

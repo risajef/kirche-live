@@ -45,15 +45,23 @@ try {
   assert.equal(publicUrl, 'https://kirche-live.example');
   for (const [path, expected] of [
     ['/', /<title>Kirche Live<\/title>/],
-    ['/styles.css', /\.dashboard/],
+    ['/styles.css', /\.studio/],
     ['/app.js', /function operator/],
     ['/capture.js', /registerProcessor/],
     ['/languages.js', /Deutsch/],
+    ['/translation-languages.js', /Japanisch/],
   ]) {
     const response = await request(path);
     assert.equal(response.status, 200, path);
     assert.match(await response.text(), expected, path);
   }
+  const font = await request('/dm-sans.woff2');
+  assert.equal(font.headers.get('content-type'), 'font/woff2');
+  assert.equal(Buffer.from(await font.arrayBuffer()).subarray(0, 4).toString(), 'wOF2');
+  const published = await request('/listen');
+  assert.equal(published.status, 200);
+  const sessionList = await request('/api/sessions', { headers: { Authorization: 'Bearer demo' } });
+  assert.deepEqual(await sessionList.json(), { sessions: [], selected: null });
 
   const room = await request('/api/room', {
     method: 'POST',

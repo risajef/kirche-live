@@ -47,7 +47,10 @@ try {
     const entry = input.replaceAll('\\', '/').match(/(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)/);
     if (entry) packages.add(entry[1]);
   }
-  const notices = ['Node.js und mitgelieferte Komponenten', await readFile(nodeLicense, 'utf8')];
+  const notices = [
+    'Node.js und mitgelieferte Komponenten', await readFile(nodeLicense, 'utf8'),
+    'DM Sans', await readFile(join(root, 'public', 'dm-sans-OFL.txt'), 'utf8'),
+  ];
   for (const name of [...packages].sort()) {
     const directory = join(root, 'node_modules', name);
     const license = (await readdir(directory)).find(file => /^(licen[cs]e|copying)(\.[\w-]+)?$/i.test(file));

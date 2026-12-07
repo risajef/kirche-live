@@ -1,24 +1,33 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { getAsset, isSea } from 'node:sea';
 import { pathToFileURL } from 'node:url';
 import QRCode from 'qrcode';
-import { createProviders, maxContextLength } from './providers.js';
-import { languages } from './public/languages.js';
+import { createProviders, maxContextLength, MissingProviderSetting, ProviderHttpError } from './providers.js';
+import { credentialStatus, credentialUpdates, providerEnvironment, readCredentials, writeCredentials } from './provider-credentials.js';
+import { languages, sourceLanguages } from './public/languages.js';
+import { audioSampleRate, maxClipSeconds } from './public/segments.js';
+import { openSessions } from './session-store.js';
 
-const maxAudioBytes = 44 + 16_000 * 2 * 8;
+const maxAudioBytes = 44 + audioSampleRate * 2 * maxClipSeconds;
 const sessionIdleMs = 90_000;
+const audienceLeaseMs = 30_000;
 const separateLanguages = Object.keys(languages);
 const demoLanguages = ['de', 'en', 'fr', 'uk'];
 const assets = {
   '/': ['index.html', 'text/html'],
   '/app.js': ['app.js', 'text/javascript'],
   '/capture.js': ['capture.js', 'text/javascript'],
+  '/segments.js': ['segments.js', 'text/javascript'],
   '/languages.js': ['languages.js', 'text/javascript'],
+  '/translation-languages.js': ['translation-languages.js', 'text/javascript'],
   '/styles.css': ['styles.css', 'text/css'],
+  '/dm-sans.woff2': ['dm-sans.woff2', 'font/woff2'],
+  '/dm-sans-latin-ext.woff2': ['dm-sans-latin-ext.woff2', 'font/woff2'],
 };
 
 function digest(value) {
@@ -47,6 +56,17 @@ async function readBody(request, limit) {
   return Buffer.concat(parts);
 }
 
+async function parseInput(request) {
+  try {
+    const input = JSON.parse(await readBody(request, 2048));
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error();
+    return input;
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(400, 'Ungültige Einstellungen.');
+  }
+}
+
 function wavSeconds(audio) {
   const bytes = audio.length - 44;
   if (bytes < 3200 || bytes % 2 ||
@@ -61,11 +81,32 @@ function wavSeconds(audio) {
   return bytes / 32_000;
 }
 
-export function buildServer(env = process.env, providers = createProviders(env)) {
-  const demo = providers.mode === 'demo';
+function expireAudience(audience, now) {
+  for (const [listener, lease] of audience) {
+    if (lease.expiresAt <= now) audience.delete(listener);
+  }
+}
+
+export function buildServer(env = process.env, providers, credentialsFile, sessionsFile) {
+  const sessions = sessionsFile ? openSessions(sessionsFile) : undefined;
+  const canConfigureProviders = Boolean(credentialsFile && (env.OPERATOR_PASSWORD || '').length >= 16);
+  let credentials = credentialsFile ? readCredentials(credentialsFile) : {};
+  let effectiveEnv = providerEnvironment(env, credentials);
+
+  function availableProviders(settings) {
+    try {
+      return createProviders(settings);
+    } catch (error) {
+      if (!canConfigureProviders || !(error instanceof MissingProviderSetting)) throw error;
+    }
+  }
+
+  providers ??= availableProviders(effectiveEnv);
+  const demo = (providers?.mode ?? env.APP_MODE ?? 'demo') === 'demo';
   if (!demo && (env.OPERATOR_PASSWORD || '').length < 16) throw new Error('OPERATOR_PASSWORD braucht mindestens 16 Zeichen.');
   const password = digest(env.OPERATOR_PASSWORD || 'demo');
-  const allowedLanguages = demo ? demoLanguages : separateLanguages;
+  const allowedLanguages = demo ? demoLanguages : sourceLanguages;
+  const translationLanguages = demo ? demoLanguages : separateLanguages;
   const maxMinutes = Number(env.MAX_SESSION_MINUTES || 120);
   if (!Number.isInteger(maxMinutes) || maxMinutes < 1 || maxMinutes > 240) {
     throw new Error('MAX_SESSION_MINUTES muss zwischen 1 und 240 liegen.');
@@ -73,12 +114,29 @@ export function buildServer(env = process.env, providers = createProviders(env))
   const publicUrl = env.PUBLIC_URL ? new URL(env.PUBLIC_URL).origin : null;
   let room;
   let comparing = false;
+  const listeners = new Set();
+
+  function activeLanguages(current) {
+    const leases = current.audience?.values() ?? [];
+    return [...new Set([...leases].map(lease => lease.language).filter(Boolean))].sort();
+  }
+
+  function publishAudience(current) {
+    if (!current.persistent) return;
+    const active = activeLanguages(current);
+    if (active.join(',') === current.activeLanguages.join(',')) return;
+    current.activeLanguages = active;
+    broadcast(current, 'audience', { active, languages: [...current.languages] });
+  }
 
   function snapshot(current) {
     return {
       id: current.id, source: current.source, targets: current.targets,
       status: current.status, seconds: current.seconds, characters: current.characters,
-      captions: current.captions,
+      captions: current.captions, canSpeakOnServer: Boolean(current.guestSpeech || current.savedSpeech),
+      audienceTranslation: Boolean(current.audience),
+      persistent: Boolean(current.persistent), recording: current.recording, nextIndex: current.index,
+      activeLanguages: current.activeLanguages, languages: current.languages && [...current.languages],
     };
   }
 
@@ -89,6 +147,25 @@ export function buildServer(env = process.env, providers = createProviders(env))
 
   function broadcast(current, event, data) {
     for (const client of current.clients) send(client, event, data);
+    if (current.persistent && room === current) {
+      for (const client of listeners) send(client, event, data);
+    }
+  }
+
+  function pause(current) {
+    current.recording = false;
+    if (!current.busy) reconcileArchivedClips(current);
+    broadcast(current, 'recording', { recording: false });
+  }
+
+  function reconcileArchivedClips(current) {
+    const saved = sessions.get(current.id);
+    if (saved.nextIndex <= current.index) return;
+    current.index = saved.nextIndex;
+    current.seconds = saved.seconds;
+    current.characters = saved.characters;
+    current.captions = sessions.recent(current.id);
+    broadcast(current, 'state', snapshot(current));
   }
 
   function finish(current) {
@@ -102,11 +179,19 @@ export function buildServer(env = process.env, providers = createProviders(env))
   }
 
   const timer = setInterval(() => {
+    for (const client of listeners) {
+      if (client.writableLength > 128_000) client.destroy();
+      else client.write(': heartbeat\n\n');
+    }
     if (!room) return;
     const now = Date.now();
-    if (now - room.touched > sessionIdleMs || now >= room.deadline) {
-      finish(room);
-      return;
+    if (room.audience) {
+      expireAudience(room.audience, now);
+      publishAudience(room);
+    }
+    if (room.recording !== false && (now - room.touched > sessionIdleMs || now >= room.deadline)) {
+      if (room.persistent) pause(room);
+      else return finish(room);
     }
     for (const client of room.clients) {
       if (client.writableLength > 128_000) client.destroy();
@@ -121,30 +206,190 @@ export function buildServer(env = process.env, providers = createProviders(env))
     }
   }
 
+  function config() {
+    const options = values => Object.entries(values || {}).map(([id, provider]) => ({ id, name: provider.name }));
+    return {
+      demo, allowedLanguages, maxMinutes, publicUrl, canConfigureProviders,
+      needsProviderSetup: !providers, sessionArchive: Boolean(sessions),
+      sttName: providers?.sttName, sttOptions: options(providers?.speechOptions),
+      mtName: providers?.mtName, mtOptions: options(providers?.translationOptions),
+      canCompare: Boolean(providers?.compare), canSynthesize: Boolean(providers?.synthesize),
+    };
+  }
+
+  function shareOrigin(request) {
+    if (publicUrl) return publicUrl;
+    const host = request.headers.host || 'localhost';
+    const url = new URL(`http://${host}`);
+    if (env.HOST === '0.0.0.0' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+      const addresses = Object.values(networkInterfaces()).flat().filter(item =>
+        item.family === 'IPv4' && !item.internal && !item.address.startsWith('169.254.'));
+      if (addresses.length) url.hostname = addresses[0].address;
+    }
+    return url.origin;
+  }
+
+  function requireIdle() {
+    if ((room && (!room.persistent || room.recording || room.busy)) || comparing) {
+      throw new HttpError(409, 'Stoppe zuerst die Aufnahme oder den laufenden Vergleich.');
+    }
+  }
+
+  function selectSession(saved) {
+    if (room?.id !== saved.id) {
+      if (room) finish(room);
+      room = {
+        id: saved.id, source: saved.source, persistent: true, recording: false, status: 'live',
+        targets: translationLanguages.filter(code => code !== saved.source), languages: new Set(saved.languages), activeLanguages: [],
+        index: saved.nextIndex, seconds: saved.seconds, characters: saved.characters,
+        audience: new Map(), captions: sessions.recent(saved.id), clients: new Set(), controller: new AbortController(),
+        guestSpeech: providers?.guestSpeech, savedSpeech: sessions.hasSpeech(saved.id),
+        guestSpeechJobs: 0, captionAudio: new WeakMap(), speechInProgress: new Map(),
+      };
+      for (const client of listeners) send(client, 'state', snapshot(room));
+    }
+    return snapshot(room);
+  }
+
+  function chooseProviders({ sttProvider, mtProvider }) {
+    if (!providers) throw new HttpError(503, 'Hinterlege zuerst die Zugangsdaten für die ausgewählten Anbieter.');
+    const speechOptions = providers.speechOptions || {};
+    const translationOptions = providers.translationOptions || {};
+    if (sttProvider !== undefined && (typeof sttProvider !== 'string' || !Object.hasOwn(speechOptions, sttProvider))) {
+      throw new HttpError(400, 'Wähle einen verfügbaren Transkriptionsanbieter.');
+    }
+    if (mtProvider !== undefined && (typeof mtProvider !== 'string' || !Object.hasOwn(translationOptions, mtProvider))) {
+      throw new HttpError(400, 'Wähle einen verfügbaren Übersetzungsanbieter.');
+    }
+    return { transcribe: speechOptions[sttProvider]?.run || providers.transcribe, translate: translationOptions[mtProvider]?.run || providers.translate };
+  }
+
   async function handle(request, response) {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('Permissions-Policy', 'microphone=(self)');
-    response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     const path = new URL(request.url, 'http://localhost').pathname;
     const method = request.method;
-    if (method === 'GET' && (Object.hasOwn(assets, path) || /^\/listen\/[a-f0-9]{32}$/.test(path))) {
+    if (method === 'GET' && (Object.hasOwn(assets, path) || path === '/listen' || /^\/listen\/[a-f0-9]{32}$/.test(path))) {
       const [file, type] = Object.hasOwn(assets, path) ? assets[path] : assets['/'];
+      const font = type === 'font/woff2';
       const contents = isSea()
-        ? getAsset(file, 'utf8')
+        ? font ? Buffer.from(getAsset(file)) : getAsset(file, 'utf8')
         : await readFile(new URL(`./public/${file}`, import.meta.url));
-      response.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` });
+      response.writeHead(200, { 'Content-Type': font ? type : `${type}; charset=utf-8` });
       response.end(contents);
       return;
     }
     if (method === 'GET' && path === '/api/config') {
-      return json(response, 200, { demo, allowedLanguages, sttName: providers.sttName, mtName: providers.mtName, publicUrl, canCompare: Boolean(providers.compare) });
+      return json(response, 200, { ...config(), shareUrl: sessions && new URL('/listen', shareOrigin(request)).href });
+    }
+    if (method === 'GET' && path === '/api/operator') {
+      auth(request);
+      return json(response, 200, {});
+    }
+    if (method === 'GET' && path === '/api/live/events') {
+      if (listeners.size >= 250) throw new HttpError(503, 'Die Teilnehmergrenze ist erreicht.');
+      response.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' });
+      send(response, 'state', room?.persistent ? snapshot(room) : { status: 'waiting' });
+      listeners.add(response);
+      response.on('close', () => listeners.delete(response));
+      return;
+    }
+    if (method === 'GET' && path === '/api/live/qr') {
+      const png = await QRCode.toBuffer(new URL('/listen', shareOrigin(request)).href, { width: 240, margin: 2 });
+      response.writeHead(200, { 'Content-Type': 'image/png' });
+      response.end(png);
+      return;
+    }
+    if (sessions && path === '/api/sessions' && ['GET', 'POST'].includes(method)) {
+      auth(request);
+      if (method === 'GET') {
+        return json(response, 200, { sessions: sessions.list(), selected: room?.persistent ? snapshot(room) : null });
+      }
+      const { source } = await parseInput(request);
+      if (!allowedLanguages.includes(source)) throw new HttpError(400, 'Wähle eine gültige Ausgangssprache.');
+      requireIdle();
+      return json(response, 201, selectSession(sessions.create(source)));
+    }
+    const archived = /^\/api\/sessions\/([a-f0-9]{32})\/(select|audio)(?:\/(\d{1,8}))?$/.exec(path);
+    if (sessions && archived) {
+      auth(request);
+      const [, id, action, index] = archived;
+      if (method === 'POST' && action === 'select' && !index) {
+        requireIdle();
+        const saved = sessions.get(id);
+        if (!saved) throw new HttpError(404, 'Sitzung nicht gefunden.');
+        return json(response, 200, selectSession(saved));
+      }
+      if (method === 'GET' && action === 'audio' && index) {
+        const audio = sessions.audio(id, Number(index));
+        if (!audio?.length) throw new HttpError(404, 'Für diesen Abschnitt ist kein Originalton vorhanden.');
+        response.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': audio.length });
+        response.end(audio);
+        return;
+      }
+      throw new HttpError(405, 'Methode nicht erlaubt.');
+    }
+    if (path === '/api/provider-credentials') {
+      auth(request);
+      if (!canConfigureProviders) throw new HttpError(403, 'Für die Schlüsselverwaltung wird ein eigenes Technikkennwort mit mindestens 16 Zeichen benötigt.');
+      if (method === 'GET') return json(response, 200, credentialStatus(effectiveEnv));
+      if (method !== 'POST') throw new HttpError(405, 'Methode nicht erlaubt.');
+      const body = await readBody(request, 8192);
+      let updates;
+      try {
+        updates = credentialUpdates(JSON.parse(body));
+      } catch (error) {
+        throw new HttpError(400, error instanceof SyntaxError ? 'Ungültige Zugangsdaten.' : error.message);
+      }
+      if (Object.keys(updates).length) {
+        const nextCredentials = { ...credentials, ...updates };
+        const nextEnv = providerEnvironment(env, nextCredentials);
+        const nextProviders = availableProviders(nextEnv);
+        writeCredentials(credentialsFile, nextCredentials);
+        credentials = nextCredentials;
+        effectiveEnv = nextEnv;
+        providers = nextProviders;
+      }
+      return json(response, 200, { status: credentialStatus(effectiveEnv), config: config() });
+    }
+
+    if (method === 'POST' && path === '/api/speech') {
+      auth(request);
+      if (!providers?.synthesize) throw new HttpError(503, 'Die Sprachausgabe des Servers ist nicht konfiguriert.');
+      let input;
+      try {
+        input = JSON.parse(await readBody(request, 64_000));
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        throw new HttpError(400, 'Ungültige Anfrage für die Sprachausgabe.');
+      }
+      const { text, language } = input || {};
+      if (typeof text !== 'string' || !text.trim() || text.length > 8000 || !translationLanguages.includes(language)) {
+        throw new HttpError(400, 'Wähle einen gültigen Textabschnitt und eine Sprache.');
+      }
+      const controller = new AbortController();
+      response.once('close', () => controller.abort());
+      let audio;
+      try {
+        audio = await providers.synthesize({ text, locale: languages[language][1], signal: controller.signal });
+      } catch (error) {
+        if (response.destroyed) return;
+        console.error('Sprachausgabe fehlgeschlagen:', error.status || error.name);
+        throw new HttpError(502, 'Sprachausgabe vorübergehend nicht verfügbar.');
+      }
+      if (!response.destroyed) {
+        response.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': audio.length });
+        response.end(audio);
+      }
+      return;
     }
 
     if (method === 'POST' && path === '/api/compare') {
       auth(request);
-      if (!providers.compare) throw new HttpError(503, 'Konfiguriere Azure Translator und das LLM in .env.');
+      if (!providers?.compare) throw new HttpError(503, 'Konfiguriere Azure Translator und das LLM.');
       let input;
       try {
         input = JSON.parse(await readBody(request, 24_000));
@@ -157,10 +402,10 @@ export function buildServer(env = process.env, providers = createProviders(env))
           typeof context !== 'string' || context.length > maxContextLength ||
           !allowedLanguages.includes(source) || !Array.isArray(targets) || targets.length < 1 || targets.length > 5 ||
           new Set(targets).size !== targets.length ||
-          targets.some(target => target === source || !allowedLanguages.includes(target))) {
+          targets.some(target => target === source || !translationLanguages.includes(target))) {
         throw new HttpError(400, 'Wähle gültige Sprachen und füge einen kurzen Transkriptausschnitt ein.');
       }
-      if (room || comparing) throw new HttpError(409, 'Beende zuerst die aktive Übertragung oder den laufenden Vergleich.');
+      requireIdle();
       comparing = true;
       const controller = new AbortController();
       response.once('close', () => controller.abort());
@@ -175,35 +420,35 @@ export function buildServer(env = process.env, providers = createProviders(env))
 
     if (method === 'POST' && path === '/api/room') {
       auth(request);
-      let settings;
-      try {
-        settings = JSON.parse(await readBody(request, 2048));
-      } catch (error) {
-        if (error instanceof HttpError) throw error;
-        throw new HttpError(400, 'Ungültige Einstellungen.');
-      }
-      const { source, targets } = settings || {};
+      const settings = await parseInput(request);
+      const { source, audioFile } = settings;
+      const audienceTranslation = settings?.audienceTranslation === true && audioFile !== true;
+      const targets = audienceTranslation ? translationLanguages.filter(code => code !== source) : settings?.targets;
       if (!allowedLanguages.includes(source) || (demo && source !== 'de') ||
-          !Array.isArray(targets) || targets.length < 1 || targets.length > 5 ||
+          !Array.isArray(targets) || targets.length < 1 || (!audienceTranslation && targets.length > 5) ||
           new Set(targets).size !== targets.length ||
-          targets.some(target => target === source || !allowedLanguages.includes(target))) {
+          targets.some(target => target === source || !translationLanguages.includes(target))) {
         throw new HttpError(400, 'Wähle eine Ausgangssprache und bis zu fünf andere Zielsprachen.');
       }
       if (room || comparing) throw new HttpError(409, 'Ein Gottesdienst oder Übersetzungsvergleich läuft bereits.');
       room = {
-        id: randomBytes(16).toString('hex'), source, targets, index: 0, seconds: 0, characters: 0,
+        id: randomBytes(16).toString('hex'), source, targets, audioFile: !demo && audioFile === true,
+        index: 0, seconds: 0, characters: 0,
+        ...chooseProviders(settings),
+        guestSpeech: providers.guestSpeech, guestSpeechJobs: 0, captionAudio: new WeakMap(),
+        audience: audienceTranslation ? new Map() : undefined,
         status: 'live', touched: Date.now(), deadline: Date.now() + maxMinutes * 60_000,
         clients: new Set(), controller: new AbortController(), captions: [], busy: false,
       };
       return json(response, 201, snapshot(room));
     }
 
-    const match = /^\/api\/room\/([a-f0-9]{32})\/(events|qr|clip|end|ping)$/.exec(path);
+    const match = /^\/api\/room\/([a-f0-9]{32})\/(events|qr|speech|clip|end|ping|audience|record|transcript)$/.exec(path);
     if (!match) throw new HttpError(404, 'Seite nicht gefunden.');
     const [, id, action] = match;
-    const publicAction = action === 'events' || action === 'qr';
+    const publicAction = ['events', 'qr', 'speech', 'transcript'].includes(action);
     if (method !== (publicAction ? 'GET' : 'POST')) throw new HttpError(405, 'Methode nicht erlaubt.');
-    if (!publicAction) auth(request);
+    if (!publicAction && action !== 'audience') auth(request);
     const current = room?.id === id ? room : null;
     if (action === 'events') {
       if (current?.clients.size >= 250) throw new HttpError(503, 'Die Teilnehmergrenze ist erreicht.');
@@ -215,6 +460,84 @@ export function buildServer(env = process.env, providers = createProviders(env))
       return;
     }
     if (!current) throw new HttpError(404, 'Dieser Gottesdienst ist beendet.');
+    if (action === 'transcript') {
+      if (!current.persistent) throw new HttpError(404, 'Für diesen Raum ist kein Archiv verfügbar.');
+      return json(response, 200, { captions: sessions.transcript(id) });
+    }
+    if (action === 'record') {
+      if (!current.persistent) throw new HttpError(405, 'Dieser Raum kann nicht fortgesetzt werden.');
+      const settings = await parseInput(request);
+      if (room !== current) throw new HttpError(409, 'Wähle die Sitzung erneut aus.');
+      requireIdle();
+      reconcileArchivedClips(current);
+      Object.assign(current, chooseProviders(settings), {
+        recording: true, audioFile: !demo && settings.audioFile === true,
+        recordingStartSeconds: current.seconds, touched: Date.now(), deadline: Date.now() + maxMinutes * 60_000,
+        guestSpeech: providers.guestSpeech,
+      });
+      broadcast(current, 'recording', { recording: true, canSpeakOnServer: Boolean(current.guestSpeech || current.savedSpeech) });
+      return json(response, 200, snapshot(current));
+    }
+    if (action === 'speech') {
+      const query = new URL(request.url, 'http://localhost').searchParams;
+      const index = query.get('index') || '';
+      const language = query.get('language');
+      if (!/^\d{1,8}$/.test(index) || (language !== current.source && !current.targets.includes(language))) {
+        throw new HttpError(400, 'Wähle einen gültigen Abschnitt und eine Sprache des Gottesdienstes.');
+      }
+      const caption = current.captions.find(item => item.index === Number(index)) ||
+        (current.persistent && sessions.caption(id, Number(index)));
+      const text = language === current.source ? caption?.text : caption?.translations[language];
+      if (!text) throw new HttpError(404, 'Für diesen Abschnitt liegt kein Text in der gewählten Sprache vor.');
+
+      const saved = current.persistent && sessions.speech(id, Number(index), language);
+      if (saved) {
+        response.writeHead(200, { 'Content-Type': saved.type, 'Content-Length': saved.audio.length });
+        response.end(saved.audio);
+        return;
+      }
+      if (!current.guestSpeech) throw new HttpError(503, 'Für diesen Gottesdienst ist keine serverseitige Sprachausgabe verfügbar.');
+      let audioByLanguage = current.persistent ? current.speechInProgress.get(Number(index)) : current.captionAudio.get(caption);
+      if (!audioByLanguage) {
+        audioByLanguage = new Map();
+        if (current.persistent) current.speechInProgress.set(Number(index), audioByLanguage);
+        else current.captionAudio.set(caption, audioByLanguage);
+      }
+      if (!audioByLanguage.has(language)) {
+        if (current.guestSpeechJobs >= 8) throw new HttpError(503, 'Die Sprachausgabe ist ausgelastet.');
+        current.guestSpeechJobs++;
+        const speech = Promise.resolve()
+          .then(() => current.guestSpeech({ text, locale: languages[language][1], signal: current.controller.signal }))
+          .then(result => {
+            if (current.persistent && !current.controller.signal.aborted) {
+              sessions.saveSpeech(id, Number(index), language, result);
+              current.savedSpeech = true;
+            }
+            return result;
+          })
+          .finally(() => {
+            current.guestSpeechJobs--;
+            if (current.persistent) {
+              audioByLanguage.delete(language);
+              if (!audioByLanguage.size) current.speechInProgress.delete(Number(index));
+            }
+          });
+        audioByLanguage.set(language, speech);
+      }
+      let speech;
+      try {
+        speech = await audioByLanguage.get(language);
+      } catch (error) {
+        if (current.controller.signal.aborted || response.destroyed) return response.end();
+        console.error('Sprachausgabe für Publikum fehlgeschlagen:', error.status || error.name);
+        throw new HttpError(502, 'Dieser Abschnitt konnte nicht vorgelesen werden.');
+      }
+      if (!response.destroyed) {
+        response.writeHead(200, { 'Content-Type': speech.type, 'Content-Length': speech.audio.length });
+        response.end(speech.audio);
+      }
+      return;
+    }
     if (action === 'qr') {
       const origin = publicUrl || request.headers.origin || `http://${request.headers.host}`;
       // The browser supplies its own origin via query when using an HTTPS proxy.
@@ -230,18 +553,56 @@ export function buildServer(env = process.env, providers = createProviders(env))
       return;
     }
     if (action === 'end') {
+      if (current.persistent) {
+        pause(current);
+        return json(response, 200, { status: 'live', recording: false });
+      }
       finish(current);
       return json(response, 200, { status: 'ended' });
     }
-    if (Date.now() >= current.deadline) {
-      finish(current);
+    if ((!current.persistent || current.recording) && Date.now() >= current.deadline) {
+      if (current.persistent) pause(current);
+      else finish(current);
       throw new HttpError(410, 'Das Zeitlimit wurde erreicht.');
     }
     if (action === 'ping') {
       current.touched = Date.now();
       return json(response, 200, { status: current.status });
     }
+    if (action === 'audience') {
+      if (!current.audience) throw new HttpError(405, 'Für diesen Raum sind die Zielsprachen festgelegt.');
+      let input;
+      try {
+        input = JSON.parse(await readBody(request, 1024));
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        throw new HttpError(400, 'Ungültige Sprachmeldung.');
+      }
+      if (current.controller.signal.aborted) throw new HttpError(410, 'Der Gottesdienst wurde beendet.');
+      const { listener, language, sequence } = input || {};
+      if (typeof listener !== 'string' || !/^[a-f0-9]{32}$/.test(listener) ||
+          (language !== null && !current.targets.includes(language)) || !Number.isSafeInteger(sequence) || sequence < 1) {
+        throw new HttpError(400, 'Ungültige Sprachmeldung.');
+      }
+      const now = Date.now();
+      expireAudience(current.audience, now);
+      const previous = current.audience.get(listener);
+      if (previous && previous.sequence >= sequence) {
+        return json(response, 200, { fromIndex: previous.fromIndex });
+      }
+      if (!previous && current.audience.size >= 500) throw new HttpError(503, 'Die Teilnehmergrenze ist erreicht.');
+      const fromIndex = language === null ? null : previous?.language === language ? previous.fromIndex
+        : Math.max(current.index, (current.inFlightIndex ?? -1) + 1);
+      current.audience.set(listener, { language, sequence, fromIndex, expiresAt: now + audienceLeaseMs });
+      if (current.persistent && language && !current.languages.has(language)) {
+        current.languages.add(language);
+        sessions.languages(id, [...current.languages]);
+      }
+      publishAudience(current);
+      return json(response, 200, { fromIndex });
+    }
 
+    if (current.persistent && !current.recording) throw new HttpError(409, 'Starte zuerst die Aufnahme.');
     if (current.busy) throw new HttpError(409, 'Ein Abschnitt wird bereits verarbeitet.');
     const index = Number(request.headers['x-clip-index']);
     if (index >= 0 && index === current.index - 1) return json(response, 200, { index: current.index });
@@ -250,48 +611,90 @@ export function buildServer(env = process.env, providers = createProviders(env))
     try {
       const audio = await readBody(request, demo ? 0 : maxAudioBytes);
       if (current.controller.signal.aborted) throw new HttpError(410, 'Der Gottesdienst wurde beendet.');
+      if (current.persistent && !current.recording) throw new HttpError(409, 'Die Aufnahme wurde gestoppt.');
       const seconds = demo ? 0 : wavSeconds(audio);
-      if (current.seconds + seconds > maxMinutes * 60) {
-        finish(current);
+      if (current.seconds - (current.recordingStartSeconds || 0) + seconds > maxMinutes * 60) {
+        if (current.persistent) pause(current);
+        else finish(current);
         throw new HttpError(410, 'Das Audiolimit wurde erreicht.');
       }
+      if (current.persistent && !sessions.addClip(id, index, audio, seconds)) {
+        throw new HttpError(409, 'Für diesen Abschnitt wurde bereits anderes Audio gespeichert.');
+      }
       current.touched = Date.now();
-      current.seconds += seconds;
-      current.index++;
-      const params = { index, source: current.source, locale: languages[current.source][1], targets: current.targets, signal: current.controller.signal };
+      current.inFlightIndex = index;
+      const params = { index, source: current.source, locale: languages[current.source][1], signal: current.controller.signal };
       let text = '';
       let translations = {};
       let issue = '';
+      let issueStage;
+      let characters = 0;
       try {
-        text = (await providers.transcribe({ ...params, audio })).slice(0, 4000);
+        text = (await current.transcribe({ ...params, audio })).slice(0, 4000);
       } catch (error) {
-        console.error('Transkription fehlgeschlagen:', error.name);
-        issue = 'Transkription vorübergehend nicht verfügbar.';
+        const status = error instanceof ProviderHttpError ? error.status : undefined;
+        console.error('Transkription fehlgeschlagen:', status ? `HTTP ${status}` : error.name);
+        if (current.audioFile && [429, 500, 502, 503, 504].includes(status)) {
+          if (error.retryAfter !== undefined) response.setHeader('Retry-After', error.retryAfter);
+          if (status === 429) throw new HttpError(429, 'Der Transkriptionsdienst hat sein Anfragelimit erreicht (HTTP 429).');
+          throw new HttpError(503, `Der Transkriptionsdienst ist vorübergehend nicht verfügbar (HTTP ${status}).`);
+        }
+        if (current.audioFile && [401, 402, 403].includes(status)) {
+          throw new HttpError(502, `Der Transkriptionsdienst hat den Zugriff abgelehnt (HTTP ${status}). Prüfe die Zugangsdaten und den Tarif.`);
+        }
+        issueStage = 'transcription';
+        issue = status ? `Transkription fehlgeschlagen (HTTP ${status}).`
+          : error.name === 'TimeoutError' ? 'Der Transkriptionsdienst hat nicht rechtzeitig geantwortet.'
+          : 'Transkription vorübergehend nicht verfügbar.';
       }
-      if (text && !params.signal.aborted) {
-        current.characters += [...text].length * current.targets.length;
+      current.seconds += seconds;
+      current.index++;
+      let targets = current.targets;
+      if (current.audience) {
+        expireAudience(current.audience, Date.now());
+        publishAudience(current);
+        targets = [...new Set([...current.audience.values()]
+          .filter(lease => lease.language && lease.fromIndex <= index).map(lease => lease.language))];
+      }
+      if (text && targets.length && !params.signal.aborted) {
+        characters = [...text].length * targets.length;
+        current.characters += characters;
         try {
           const context = current.captions.slice(-8).map(caption => caption.text).join('\n').slice(-maxContextLength);
-          translations = await providers.translate({ ...params, text, context });
+          translations = await current.translate({ ...params, targets, text, context });
         } catch (error) {
           console.error('Übersetzung fehlgeschlagen:', error.name);
         }
-        translations = Object.fromEntries(current.targets
+        translations = Object.fromEntries(targets
           .filter(target => typeof translations[target] === 'string' && translations[target].trim())
           .map(target => [target, translations[target].slice(0, 8000)]));
-        if (Object.keys(translations).length < current.targets.length) issue = 'Eine Übersetzung fehlt. Der Originaltext bleibt sichtbar.';
+        if (Object.keys(translations).length < targets.length) {
+          issueStage = 'translation';
+          issue = 'Eine Übersetzung fehlt. Der Originaltext bleibt sichtbar.';
+        }
       }
+      let caption;
       if (!params.signal.aborted) {
-        if (text) {
-          const caption = { index, text, translations };
+        if (text || current.persistent) {
+          caption = { index, text, translations };
+          if (current.audience) caption.requestedTargets = targets;
+          if (current.persistent) {
+            caption.hasAudio = !demo;
+            sessions.finishClip(id, index, caption, characters);
+          }
           current.captions.push(caption);
           if (current.captions.length > 40) current.captions.shift();
           broadcast(current, 'caption', caption);
         }
         broadcast(current, 'usage', { seconds: current.seconds, characters: current.characters, issue });
       }
-      return json(response, 200, { index: current.index, issue });
+      return json(response, 200, {
+        index: current.index, issue,
+        issueStage: current.audioFile ? issueStage : undefined,
+        caption: current.audioFile ? caption : undefined,
+      });
     } finally {
+      current.inFlightIndex = undefined;
       current.busy = false;
     }
   }
@@ -304,7 +707,11 @@ export function buildServer(env = process.env, providers = createProviders(env))
       json(response, error.status || 500, { error: error.status ? error.message : 'Die Anfrage konnte nicht abgeschlossen werden.' });
     });
   });
-  server.on('close', () => clearInterval(timer));
+  server.on('close', () => {
+    clearInterval(timer);
+    room?.controller.abort();
+    sessions?.close();
+  });
   return server;
 }
 
@@ -319,7 +726,9 @@ if (executable || (process.argv[1] && import.meta.url === pathToFileURL(process.
   }
 
   const port = Number(process.env.PORT || 3000);
-  const host = process.env.HOST || (executable ? '127.0.0.1' : '0.0.0.0');
-  const server = buildServer();
+  const host = process.env.HOST || '127.0.0.1';
+  const root = executable ? dirname(process.execPath) : process.cwd();
+  const credentialsFile = join(root, '.env.provider-credentials.json');
+  const server = buildServer(process.env, undefined, credentialsFile, join(root, '.kirche-live', 'sessions.sqlite'));
   server.listen(port, host, () => console.log(`Kirche Live auf Port ${server.address().port}`));
 }
