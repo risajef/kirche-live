@@ -2,6 +2,7 @@ package org.kirchelive.room;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -53,11 +54,14 @@ public final class MainActivity extends Activity {
     private BackendSettings backendSettings;
     private TextView backendSummary;
     private Button settings;
+    private Button compare;
+    private AlertDialog comparison;
     private Session session;
 
     private static final class Session {
         final Map<String, String> languages;
-        final ArrayDeque<String> pending = new ArrayDeque<>();
+        final ArrayDeque<Transcript> pending = new ArrayDeque<>();
+        final TranslationContext context = new TranslationContext();
         final ArrayDeque<byte[]> audio = new ArrayDeque<>();
         final BackendSettings.Selection backends;
         RoomServer room;
@@ -71,6 +75,8 @@ public final class MainActivity extends Activity {
             this.backends = backends;
         }
     }
+
+    private record Transcript(String text, String previous) {}
 
     @Override
     protected void onCreate(Bundle state) {
@@ -104,6 +110,10 @@ public final class MainActivity extends Activity {
         backendSummary = text("", 15);
         layout.addView(backendSummary);
         updateBackendSummary();
+        compare = new Button(this);
+        compare.setText("Übersetzungen vergleichen");
+        compare.setOnClickListener(view -> compareTranslations());
+        layout.addView(compare);
         addGap(layout, 16);
         layout.addView(text("Zielsprachen auswählen (bis zu drei)", 17));
         addLanguage(layout, "en", "English", true);
@@ -135,6 +145,7 @@ public final class MainActivity extends Activity {
         link.setTextIsSelectable(true);
         layout.addView(link);
         transcript = text("", 18);
+        transcript.setTextIsSelectable(true);
         layout.addView(transcript);
     }
 
@@ -206,16 +217,34 @@ public final class MainActivity extends Activity {
         else status.setText("Für die Übersetzung braucht Kirche Live Zugriff auf das Mikrofon.");
     }
 
+    private Map<String, String> selectedTargets() {
+        Map<String, String> targets = new LinkedHashMap<>();
+        choices.forEach((code, box) -> {
+            if (box.isChecked()) targets.put(code, box.getText().toString());
+        });
+        return targets;
+    }
+
+    private void compareTranslations() {
+        Map<String, String> targets = selectedTargets();
+        if (targets.isEmpty() || targets.size() > MAX_TARGETS) {
+            status.setText("Wähle eine bis drei Zielsprachen für den Vergleich.");
+            return;
+        }
+        try {
+            comparison = CompareTranslations.show(this, online, backendSettings.load(), targets);
+        } catch (Exception error) {
+            status.setText("Öffne die Cloud-Einstellungen und speichere sie erneut.");
+        }
+    }
+
     private void prepare() {
         if (session != null || isFinishing() || isDestroyed()) return;
         if (wifiAddress() == null) {
             status.setText("Verbinde dieses Handy zuerst mit einem WLAN mit IPv4.");
             return;
         }
-        Map<String, String> targets = new LinkedHashMap<>();
-        choices.forEach((code, box) -> {
-            if (box.isChecked()) targets.put(code, box.getText().toString());
-        });
+        Map<String, String> targets = selectedTargets();
         if (targets.isEmpty() || targets.size() > MAX_TARGETS) {
             status.setText("Wähle eine bis drei Zielsprachen.");
             return;
@@ -236,7 +265,7 @@ public final class MainActivity extends Activity {
         Session current = new Session(targets, backends);
         session = current;
         setBusy(true);
-        if (backends.speech().azure()) {
+        if (!backends.speech().streaming()) {
             openRoom(current);
             return;
         }
@@ -284,7 +313,7 @@ public final class MainActivity extends Activity {
             link.setText(url);
             transcript.setText("");
             var speech = current.backends.speech();
-            status.setText(!speech.azure() && speech.key().startsWith("sv_test_")
+            status.setText(speech.streaming() && speech.key().startsWith("sv_test_")
                     ? "Suisse-Speech-Sandbox aktiv. Die Gäste erhalten synthetische Beispieltexte."
                     : "Der Raum hört zu. Gäste scannen den QR-Code und verwenden Kopfhörer.");
             current.microphone = new OnlineMicrophone(audioSink(current), issue -> handler.post(() -> {
@@ -296,7 +325,7 @@ public final class MainActivity extends Activity {
     }
 
     private OnlineMicrophone.FrameSink audioSink(Session current) {
-        if (!current.backends.speech().azure()) {
+        if (current.backends.speech().streaming()) {
             return (pcm, size) -> current.socket.queueSize() <= WaveClips.SAMPLE_RATE * 2 * 4L
                     && current.socket.send(ByteString.of(pcm, 0, size));
         }
@@ -320,7 +349,7 @@ public final class MainActivity extends Activity {
 
     private void transcribeNext(Session current) {
         if (current.transcription != null || current.audio.isEmpty()) return;
-        current.transcription = online.transcribeMai(current.backends.speech(), current.audio.removeFirst(),
+        current.transcription = online.transcribe(current.backends.speech(), current.audio.removeFirst(),
                 (text, issue) -> handler.post(() -> {
                     if (session != current) return;
                     current.transcription = null;
@@ -349,18 +378,20 @@ public final class MainActivity extends Activity {
             current.pending.removeFirst();
             status.setText("Übersetzung ist ausgelastet. Ein Abschnitt wurde übersprungen.");
         }
-        current.pending.addLast(text);
+        String previous = current.backends.translator().provider() == BackendSettings.TranslatorProvider.LLM
+                ? current.context.remember(text) : "";
+        current.pending.addLast(new Transcript(text, previous));
         translateNext(current);
     }
 
     private void translateNext(Session current) {
         if (current.cancelTranslation != null || current.pending.isEmpty()) return;
-        String text = current.pending.removeFirst();
+        Transcript segment = current.pending.removeFirst();
         current.cancelTranslation = online.translate(current.backends.translator(),
-                text, current.languages.keySet(), (result, issue) -> handler.post(() -> {
+                segment.text(), segment.previous(), current.languages.keySet(), (result, issue) -> handler.post(() -> {
                     if (session != current) return;
                     if (!issue.isEmpty()) status.setText(issue + " Gäste können den Originaltext sehen.");
-                    current.room.publish(text, result);
+                    current.room.publish(segment.text(), result);
                     current.cancelTranslation = null;
                     translateNext(current);
                 }));
@@ -371,6 +402,7 @@ public final class MainActivity extends Activity {
         stop.setVisibility(busy ? View.VISIBLE : View.GONE);
         choices.values().forEach(box -> box.setEnabled(!busy));
         settings.setEnabled(!busy);
+        compare.setEnabled(!busy);
         if (busy) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -398,6 +430,10 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        if (comparison != null) {
+            comparison.dismiss();
+            comparison = null;
+        }
         if (session != null) stopSession("Raum beendet. Lass die App für die Aufnahme geöffnet.");
         super.onStop();
     }

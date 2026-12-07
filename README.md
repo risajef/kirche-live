@@ -4,7 +4,7 @@ Eine selbst betreibbare Web-App für übersetzte Untertitel im Gottesdienst. Die
 
 ## Android-Handy als Tischdolmetscher
 
-Der Gastgeber legt ein Android-Handy in die Tischmitte. Die App transkribiert Schweizerdeutsch und übersetzt das Transkript über konfigurierbare Cloud-Anbieter. Dazu zählen Suisse Speech, Microsoft MAI Transcribe, Azure Translator und DeepL. Im gemeinsamen WLAN treten Gäste im Browser per QR-Code bei und hören mit ihren eigenen Kopfhörern, standardmässig auf Französisch, Ukrainisch oder Englisch. [Android-APK und Anleitung](android/README.md)
+Der Gastgeber legt ein Android-Handy in die Tischmitte. Die App transkribiert Schweizerdeutsch und übersetzt das Transkript über konfigurierbare Cloud-Anbieter. Dazu zählen Suisse Speech, Microsoft MAI Transcribe, Azure Translator, DeepL und OpenAI-kompatible Dienste. Im gemeinsamen WLAN treten Gäste im Browser per QR-Code bei und hören mit ihren eigenen Kopfhörern, standardmässig auf Französisch, Ukrainisch oder Englisch. [Android-APK und Anleitung](android/README.md)
 
 ## Windows und Linux ohne Node.js
 
@@ -78,11 +78,31 @@ Ein Prozess bedient einen Gottesdienst gleichzeitig und bis zu 250 gleichzeitige
 | Stufe | Konfiguration | Optionen |
 | --- | --- | --- |
 | Transkription | `STT_PROVIDER` | `azure-mai` mit MAI Transcribe 2.5, `groq` mit Whisper Large v3 Turbo oder `openai-compatible` mit einem kompatiblen Transkriptionsendpunkt |
-| Übersetzung | `MT_PROVIDER` | `azure-translator` oder `libretranslate` mit eigener Instanz oder einem kompatiblen Hosting |
+| Übersetzung | `MT_PROVIDER` | `azure-translator`, `llm` mit OpenAI-kompatiblem Chat-Endpunkt oder `libretranslate` |
 
 Bearbeite die jeweilige Zeile samt Zugangsdaten in `.env` und starte den Server vor dem nächsten Gottesdienst neu. Die andere Stufe behält ihre Konfiguration. Bei LibreTranslate müssen die verwendeten Sprachpaare in der Instanz installiert sein. Für europäisches Portugiesisch wird bei LibreTranslate der allgemeine Sprachcode `pt` verwendet.
 
 Neue Adapter werden in [providers.js](providers.js) registriert. Die Transkription nimmt einen WAV-Abschnitt mit gewählter Ausgangssprache und liefert Text. Die Übersetzung nimmt Text und Zielsprachen und liefert eine Zuordnung von Sprachcode zu Übersetzung. Fehlt eine Übersetzung, sehen Gäste den gekennzeichneten Originaltext.
+
+## LLM testen auf Windows und Linux
+
+Die Windows- und Linux-Builds nutzen dieselbe Konfiguration. Ergänze in `.env` diese Werte und starte die App neu. Wenn du das LLM nur mit Azure Translator vergleichen willst, kannst du deinen aktuellen Wert für `MT_PROVIDER` beibehalten.
+
+```dotenv
+APP_MODE=live
+MT_PROVIDER=llm
+MT_LLM_BASE_URL=https://api.openai.com/v1
+MT_LLM_MODEL=dein-modellname
+MT_LLM_API_KEY=dein-schluessel
+# Für den Vergleich zusätzlich den Azure-Translator-Schlüssel eintragen.
+AZURE_TRANSLATOR_KEY=dein-azure-translator-schluessel
+```
+
+Der LLM-Anbieter muss `/chat/completions` mit Textantworten unterstützen. Gib die Basis-URL ohne die Route ein. Ein anderes kompatibles Modell kannst du über den Modellnamen, die URL und den Schlüssel wählen. Für Endpunkte mit `api-key` statt Bearer-Authentifizierung setze `MT_LLM_AUTH_HEADER=api-key`. Für Azure OpenAI v1 trägst du den Deployment-Namen ein.
+
+Gib in der Technikansicht dein Kennwort ein, wähle die Sprachen und öffne **Übersetzungen vergleichen**. Füge einen Transkriptausschnitt und bei Bedarf den vorherigen Kontext ein. Azure Translator und das LLM erhalten denselben Ausschnitt. Die App zeigt für beide Resultate und Antwortzeiten. Nur das LLM erhält den optionalen Kontext. Im Live-Betrieb erhält es bis zu 1’200 Zeichen des vorherigen Transkripts. Es soll nur den neuen Abschnitt übersetzen. Ein Vergleich erzeugt API-Aufrufe bei beiden Anbietern.
+
+Auch die Spracherkennung ist austauschbar. Mit `STT_PROVIDER=openai-compatible` setzt du `STT_BASE_URL`, `STT_MODEL` und `STT_API_KEY` für einen kompatiblen `/audio/transcriptions`-Endpunkt. Optional kannst du `STT_LANGUAGE=auto` oder einen vom Anbieter unterstützten Sprachcode setzen. `STT_AUTH_HEADER=api-key` aktiviert die entsprechende Authentifizierung. MAI und Groq bleiben als eigene Voreinstellungen verfügbar.
 
 ## Kosten abschätzen
 

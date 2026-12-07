@@ -106,6 +106,22 @@ final class OnlineServices {
         });
     }
 
+    Call transcribe(BackendSettings.Speech config, byte[] wav, BiConsumer<String, String> result) {
+        if (config.provider() == BackendSettings.SpeechProvider.AZURE) return transcribeMai(config, wav, result);
+        if (config.provider() != BackendSettings.SpeechProvider.COMPATIBLE) {
+            throw new IllegalArgumentException("Der Anbieter benötigt einen Live-Stream.");
+        }
+
+        var endpoint = config.endpoint();
+        MultipartBody.Builder form = new MultipartBody.Builder().setType(MultipartBody.FORM)
+                .addFormDataPart("model", endpoint.model())
+                .addFormDataPart("file", "clip.wav", RequestBody.create(wav, MediaType.get("audio/wav")));
+        if (!config.locale().isEmpty()) form.addFormDataPart("language", config.locale());
+        Request request = compatibleRequest(endpoint, endpoint.route("audio", "transcriptions"))
+                .post(form.build()).build();
+        return request(request, endpoint.model(), json -> new JSONObject(json).getString("text").trim(), result);
+    }
+
     Call transcribeMai(BackendSettings.Speech config, byte[] wav, BiConsumer<String, String> result) {
         HttpUrl endpoint = maiEndpoint != null ? maiEndpoint : HttpUrl.get(
                 "https://" + config.resource() + ".cognitiveservices.azure.com/speechtotext/transcriptions:transcribe");
@@ -130,11 +146,31 @@ final class OnlineServices {
         }, result);
     }
 
-    Runnable translate(BackendSettings.Translator config, String text, Set<String> languages, TranslationEvents events) {
-        if (!config.deepL()) {
-            return translateAzure(config.key(), config.region(), config.category(), text, languages, events)::cancel;
-        }
+    Runnable translate(BackendSettings.Translator config, String text, String context, Set<String> languages, TranslationEvents events) {
+        return switch (config.provider()) {
+            case AZURE -> translateAzure(config.key(), config.region(), config.category(), text, languages, events)::cancel;
+            case DEEPL -> translateDeepL(config, text, languages, events);
+            case LLM -> translateLlm(config.endpoint(), text, context, languages, events)::cancel;
+        };
+    }
 
+    private Call translateLlm(BackendSettings.Endpoint endpoint, String text, String context,
+                              Set<String> languages, TranslationEvents events) {
+        String body = LlmTranslation.requestBody(endpoint.model(), text, context, languages);
+        Request request = compatibleRequest(endpoint, endpoint.route("chat", "completions"))
+                .post(RequestBody.create(body, JSON)).build();
+        return request(request, "LLM", json -> LlmTranslation.translations(json, languages), (result, issue) -> {
+            if (result == null) events.complete(Collections.emptyMap(), issue);
+            else events.complete(result, result.size() == languages.size() ? "" : "Eine LLM-Übersetzung fehlt.");
+        });
+    }
+
+    private static Request.Builder compatibleRequest(BackendSettings.Endpoint endpoint, HttpUrl url) {
+        return new Request.Builder().url(url).header(endpoint.azureKey() ? "api-key" : "Authorization",
+                endpoint.azureKey() ? endpoint.key() : "Bearer " + endpoint.key());
+    }
+
+    private Runnable translateDeepL(BackendSettings.Translator config, String text, Set<String> languages, TranslationEvents events) {
         HttpUrl url = deepLEndpoint != null ? deepLEndpoint : HttpUrl.get(config.pro()
                 ? "https://api.deepl.com/v2/translate" : "https://api-free.deepl.com/v2/translate");
         List<Call> calls = new ArrayList<>();

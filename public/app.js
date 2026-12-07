@@ -76,6 +76,9 @@ async function operator() {
     : 'Die Übertragung beginnt nach der Mikrofonfreigabe.';
   byId('providers').textContent = `${config.sttName} · ${config.mtName}`;
   byId('audio-options').hidden = config.demo;
+  byId('comparison').hidden = config.demo;
+  byId('comparison-form').hidden = !config.canCompare;
+  byId('comparison-config').hidden = config.canCompare;
   status(config.demo ? 'Demo bereit' : 'Bereit');
   if (config.demo) password.value = 'demo';
   source.replaceChildren(...(config.demo ? ['de'] : config.allowedLanguages).map(option));
@@ -108,6 +111,54 @@ async function operator() {
     targets();
   });
   targets();
+
+  byId('comparison-form').onsubmit = async event => {
+    event.preventDefault();
+    if (active || !password.reportValidity()) return;
+    const targets = [...byId('targets').querySelectorAll(':checked')].map(input => input.value);
+    if (!targets.length) return notice('comparison-status', 'Bitte wähle mindestens eine Zielsprache.');
+    const run = byId('comparison-run');
+    const output = byId('comparison-results');
+    run.disabled = true;
+    output.replaceChildren();
+    notice('comparison-status', 'Beide Übersetzungen werden angefragt …');
+    try {
+      const { results } = await api('/api/compare', {
+        method: 'POST', headers: { Authorization: `Bearer ${password.value}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source: source.value, targets, text: byId('comparison-text').value,
+          context: byId('comparison-context').value,
+        }),
+      });
+      for (const result of results) {
+        const section = document.createElement('section');
+        const heading = document.createElement('h3');
+        const seconds = new Intl.NumberFormat('de', { maximumFractionDigits: 2 }).format(result.milliseconds / 1000);
+        heading.textContent = `${result.name} · ${seconds} s`;
+        section.append(heading);
+        for (const [code, translated] of Object.entries(result.translations)) {
+          const languageName = document.createElement('strong');
+          languageName.textContent = languages[code][0];
+          const paragraph = document.createElement('p');
+          paragraph.dir = 'auto';
+          paragraph.lang = code;
+          paragraph.textContent = translated;
+          section.append(languageName, paragraph);
+        }
+        if (result.issue) {
+          const issue = document.createElement('p');
+          issue.textContent = result.issue;
+          section.append(issue);
+        }
+        output.append(section);
+      }
+      notice('comparison-status', 'Vergleich abgeschlossen.');
+    } catch (error) {
+      notice('comparison-status', error.message);
+    } finally {
+      run.disabled = false;
+    }
+  };
 
   byId('devices').onclick = async () => {
     let stream;
@@ -156,6 +207,7 @@ async function operator() {
     byId('share-placeholder').hidden = false;
     byId('stop').disabled = false;
     settings.disabled = false;
+    byId('comparison').hidden = config.demo;
     status(config.demo ? 'Demo bereit' : 'Bereit');
     notice('operator-message', message);
   }
@@ -252,6 +304,7 @@ async function operator() {
       byId('sample').disabled = false;
       byId('stop').hidden = false;
       byId('monitor').hidden = false;
+      byId('comparison').hidden = true;
       byId('meter-panel').hidden = config.demo;
       byId('original').textContent = 'Warte auf den ersten Abschnitt.';
       status(config.demo ? 'Demo läuft' : 'Übertragung läuft');

@@ -9,15 +9,19 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
 final class BackendSettingsDialog {
+    private static final String[] SPEECH_PROVIDERS = {"suisse", "azure", "compatible"};
+    private static final String[] TRANSLATORS = {"azure", "deepl", "llm"};
     private static final String[] MAI_MODELS = {"MAI-Transcribe-2.5", "MAI-Transcribe-2"};
     private static final String[] MAI_LOCALES = {"de", ""};
     private static final String[] DEEPL_MODELS = {"", "prefer_quality_optimized", "quality_optimized", "latency_optimized"};
@@ -38,8 +42,8 @@ final class BackendSettingsDialog {
         form.setPadding(padding, 0, padding, padding);
         scroll.addView(form);
 
-        Spinner speech = spinner(form, "Transkriptionsanbieter", new String[]{"Suisse Speech", "Microsoft Azure Speech"},
-                "azure".equals(draft.optString("speech")) ? 1 : 0);
+        Spinner speech = spinner(form, "Transkriptionsanbieter", new String[]{"Suisse Speech", "Microsoft Azure Speech", "OpenAI-kompatibel"},
+                index(SPEECH_PROVIDERS, draft.optString("speech")));
         LinearLayout suisse = group(activity, form);
         label(suisse, "Echtzeitmodell von Suisse Speech");
         EditText suisseKey = field(suisse, "API-Schlüssel für Suisse Speech", draft.optString("suisseKey"), true);
@@ -49,10 +53,14 @@ final class BackendSettingsDialog {
                 index(MAI_LOCALES, draft.optString("azureLocale", "de")));
         EditText resource = field(mai, "Azure-Speech-Ressourcenname", draft.optString("azureResource"), false);
         EditText speechKey = field(mai, "Azure-Speech-Schlüssel", draft.optString("azureSpeechKey"), true);
-        visibility(speech, suisse, mai);
+        LinearLayout compatibleStt = group(activity, form);
+        CompatibleFields sttFields = new CompatibleFields(compatibleStt, draft, "compatibleStt");
+        EditText sttLocale = field(compatibleStt, "Sprachcode (leer für automatische Erkennung)",
+                draft.optString("compatibleSttLocale", "de"), false);
+        visibility(speech, suisse, mai, compatibleStt);
 
-        Spinner translator = spinner(form, "Übersetzungsanbieter", new String[]{"Microsoft Azure Translator", "DeepL"},
-                "deepl".equals(draft.optString("translator")) ? 1 : 0);
+        Spinner translator = spinner(form, "Übersetzungsanbieter", new String[]{"Microsoft Azure Translator", "DeepL", "OpenAI-kompatibles LLM"},
+                index(TRANSLATORS, draft.optString("translator")));
         LinearLayout azure = group(activity, form);
         EditText azureKey = field(azure, "Azure-Translator-Schlüssel", draft.optString("azureTranslatorKey"), true);
         EditText region = field(azure, "Azure-Translator-Region (optional)", draft.optString("azureRegion"), false);
@@ -66,7 +74,9 @@ final class BackendSettingsDialog {
                 new String[]{"Automatisch", "Qualität bevorzugen", "Qualität", "Geschwindigkeit"},
                 index(DEEPL_MODELS, draft.optString("deepLModel")));
         visibility(plan, null, modelGroup);
-        visibility(translator, azure, deepL);
+        LinearLayout llm = group(activity, form);
+        CompatibleFields llmFields = new CompatibleFields(llm, draft, "llm");
+        visibility(translator, azure, deepL, llm);
 
         TextView issue = label(form, loadFailed ? "Die gespeicherten Einstellungen konnten nicht gelesen werden." : "");
         issue.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -76,19 +86,22 @@ final class BackendSettingsDialog {
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             try {
-                draft.put("speech", speech.getSelectedItemPosition() == 1 ? "azure" : "suisse");
+                draft.put("speech", SPEECH_PROVIDERS[speech.getSelectedItemPosition()]);
                 draft.put("suisseKey", value(suisseKey));
                 draft.put("azureModel", MAI_MODELS[model.getSelectedItemPosition()]);
                 draft.put("azureLocale", MAI_LOCALES[locale.getSelectedItemPosition()]);
                 draft.put("azureResource", value(resource).toLowerCase(java.util.Locale.ROOT));
                 draft.put("azureSpeechKey", value(speechKey));
-                draft.put("translator", translator.getSelectedItemPosition() == 1 ? "deepl" : "azure");
+                sttFields.save(draft);
+                draft.put("compatibleSttLocale", value(sttLocale));
+                draft.put("translator", TRANSLATORS[translator.getSelectedItemPosition()]);
                 draft.put("azureTranslatorKey", value(azureKey));
                 draft.put("azureRegion", value(region).toLowerCase(java.util.Locale.ROOT));
                 draft.put("azureCategory", value(category));
                 draft.put("deepLKey", value(deepLKey));
                 draft.put("deepLPro", plan.getSelectedItemPosition() == 1);
                 draft.put("deepLModel", DEEPL_MODELS[deepLModel.getSelectedItemPosition()]);
+                llmFields.save(draft);
                 settings.save(draft);
                 dialog.dismiss();
                 saved.run();
@@ -96,6 +109,30 @@ final class BackendSettingsDialog {
                 issue.setText("Die Einstellungen konnten nicht sicher gespeichert werden.");
             }
         });
+    }
+
+    private record CompatibleFields(String prefix, EditText base, EditText model, EditText key, CheckBox azureKey) {
+        CompatibleFields(LinearLayout parent, JSONObject draft, String prefix) {
+            this(prefix, field(parent, "HTTPS-Basis-URL", draft.optString(prefix + "Base", BackendSettings.OPENAI_BASE), false),
+                    field(parent, "Modellname oder Deployment-Name", draft.optString(prefix + "Model"), false),
+                    field(parent, "API-Schlüssel", draft.optString(prefix + "Key"), true),
+                    azureKey(parent, draft.optBoolean(prefix + "AzureKey")));
+        }
+
+        void save(JSONObject draft) throws JSONException {
+            draft.put(prefix + "Base", value(base));
+            draft.put(prefix + "Model", value(model));
+            draft.put(prefix + "Key", value(key));
+            draft.put(prefix + "AzureKey", azureKey.isChecked());
+        }
+
+        private static CheckBox azureKey(LinearLayout parent, boolean selected) {
+            CheckBox box = new CheckBox(parent.getContext());
+            box.setText("Azure-Authentifizierung (api-key)");
+            box.setChecked(selected);
+            parent.addView(box);
+            return box;
+        }
     }
 
     private static LinearLayout group(Activity activity, LinearLayout parent) {
@@ -144,11 +181,12 @@ final class BackendSettingsDialog {
         return spinner;
     }
 
-    private static void visibility(Spinner picker, View first, View second) {
+    private static void visibility(Spinner picker, View... sections) {
         AdapterView.OnItemSelectedListener listener = new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (first != null) first.setVisibility(position == 0 ? View.VISIBLE : View.GONE);
-                second.setVisibility(position == 1 ? View.VISIBLE : View.GONE);
+                for (int i = 0; i < sections.length; i++) {
+                    if (sections[i] != null) sections[i].setVisibility(position == i ? View.VISIBLE : View.GONE);
+                }
             }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         };

@@ -72,3 +72,23 @@ meter { display: block; width: 100%; }
 .captions p:last-child { border: 0; }
 .captions small { display: block; font-size: .79rem; margin: 0 0 .24rem; }
 @media (max-width: 740px) { .dashboard { grid-template-columns: minmax(0, 1fr); } }
+
+textarea {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  resize: vertical;
+  padding: .65rem;
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  font: inherit;
+  color: inherit;
+  background: white;
+}
+.comparison-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1rem;
+}
+.comparison-results p { overflow-wrap: anywhere; }
+.comparison-results h3 { overflow-wrap: anywhere; }

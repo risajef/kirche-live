@@ -236,3 +236,48 @@ test('the two alternatives can be configured together and preserve partial trans
   const translations = await providers.translate({ text, source: 'de', targets: ['pt-PT', 'fr'], signal });
   assert.deepEqual(translations, { 'pt-PT': 'Bom dia' });
 });
+
+test('desktop comparison sends the same text to Azure and the chosen LLM and requires operator access', { timeout: 5000 }, async t => {
+  const env = {
+    APP_MODE: 'live', OPERATOR_PASSWORD: 'testing-password-long', STT_PROVIDER: 'openai-compatible',
+    STT_BASE_URL: 'https://asr.example/v1', STT_MODEL: 'audio-model', STT_API_KEY: 'audio-key',
+    MT_PROVIDER: 'llm', AZURE_TRANSLATOR_KEY: 'test-azure', MT_LLM_BASE_URL: 'https://chat.example/v1/',
+    MT_LLM_MODEL: 'chat-model', MT_LLM_API_KEY: 'test-llm',
+  };
+  const input = { text: 'Sie hat geantwortet.', context: 'Maria hörte zu.', source: 'de', targets: ['en', 'fr'] };
+  const calls = [];
+  const providers = createProviders(env, async (url, options) => {
+    calls.push(String(url));
+    const body = JSON.parse(options.body);
+    if (String(url).startsWith('https://api.cognitive.microsofttranslator.com/')) {
+      assert.deepEqual(body, [{ Text: input.text }]);
+      return Response.json([{ translations: [{ to: 'en', text: 'She answered.' }, { to: 'fr', text: 'Elle a répondu.' }] }]);
+    }
+    assert.equal(url, 'https://chat.example/v1/chat/completions');
+    assert.equal(options.headers.Authorization, 'Bearer test-llm');
+    assert.equal(body.model, 'chat-model');
+    assert.deepEqual(JSON.parse(body.messages[1].content), {
+      text: input.text, previous_context: input.context, source_language: 'de', target_languages: input.targets,
+    });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      translations: { en: 'She replied.', fr: 'Elle a répondu.', uk: 'Не запитано' },
+    }) } }] });
+  });
+  const request = await serve(t, buildServer(env, providers));
+  const compare = headers => request('/api/compare', {
+    method: 'POST', headers, body: JSON.stringify(input),
+  });
+  assert.equal((await compare({})).status, 401);
+  assert.equal(calls.length, 0);
+  const compared = await compare({ Authorization: `Bearer ${env.OPERATOR_PASSWORD}` });
+  assert.equal(compared.status, 200);
+  assert.equal(calls.length, 2);
+  const { results } = await compared.json();
+  assert.deepEqual(results.map(result => result.translations), [
+    { en: 'She answered.', fr: 'Elle a répondu.' },
+    { en: 'She replied.', fr: 'Elle a répondu.' },
+  ]);
+  assert.equal((await start(request, env.OPERATOR_PASSWORD)).status, 201);
+  assert.equal((await compare({ Authorization: `Bearer ${env.OPERATOR_PASSWORD}` })).status, 409);
+  assert.equal(calls.length, 2);
+});

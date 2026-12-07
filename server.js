@@ -6,7 +6,7 @@ import { loadEnvFile } from 'node:process';
 import { getAsset, isSea } from 'node:sea';
 import { pathToFileURL } from 'node:url';
 import QRCode from 'qrcode';
-import { createProviders } from './providers.js';
+import { createProviders, maxContextLength } from './providers.js';
 import { languages } from './public/languages.js';
 
 const maxAudioBytes = 44 + 16_000 * 2 * 8;
@@ -72,6 +72,7 @@ export function buildServer(env = process.env, providers = createProviders(env))
   }
   const publicUrl = env.PUBLIC_URL ? new URL(env.PUBLIC_URL).origin : null;
   let room;
+  let comparing = false;
 
   function snapshot(current) {
     return {
@@ -138,7 +139,38 @@ export function buildServer(env = process.env, providers = createProviders(env))
       return;
     }
     if (method === 'GET' && path === '/api/config') {
-      return json(response, 200, { demo, allowedLanguages, sttName: providers.sttName, mtName: providers.mtName, publicUrl });
+      return json(response, 200, { demo, allowedLanguages, sttName: providers.sttName, mtName: providers.mtName, publicUrl, canCompare: Boolean(providers.compare) });
+    }
+
+    if (method === 'POST' && path === '/api/compare') {
+      auth(request);
+      if (!providers.compare) throw new HttpError(503, 'Konfiguriere Azure Translator und das LLM in .env.');
+      let input;
+      try {
+        input = JSON.parse(await readBody(request, 24_000));
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        throw new HttpError(400, 'Ungültige Vergleichsanfrage.');
+      }
+      const { text, context = '', source, targets } = input || {};
+      if (typeof text !== 'string' || !text.trim() || text.length > 1800 ||
+          typeof context !== 'string' || context.length > maxContextLength ||
+          !allowedLanguages.includes(source) || !Array.isArray(targets) || targets.length < 1 || targets.length > 5 ||
+          new Set(targets).size !== targets.length ||
+          targets.some(target => target === source || !allowedLanguages.includes(target))) {
+        throw new HttpError(400, 'Wähle gültige Sprachen und füge einen kurzen Transkriptausschnitt ein.');
+      }
+      if (room || comparing) throw new HttpError(409, 'Beende zuerst die aktive Übertragung oder den laufenden Vergleich.');
+      comparing = true;
+      const controller = new AbortController();
+      response.once('close', () => controller.abort());
+      try {
+        const results = await providers.compare({ text: text.trim(), context, source, targets, signal: controller.signal });
+        if (!response.destroyed) return json(response, 200, { results });
+      } finally {
+        comparing = false;
+      }
+      return;
     }
 
     if (method === 'POST' && path === '/api/room') {
@@ -157,7 +189,7 @@ export function buildServer(env = process.env, providers = createProviders(env))
           targets.some(target => target === source || !allowedLanguages.includes(target))) {
         throw new HttpError(400, 'Wähle eine Ausgangssprache und bis zu fünf andere Zielsprachen.');
       }
-      if (room) throw new HttpError(409, 'Ein Gottesdienst läuft bereits.');
+      if (room || comparing) throw new HttpError(409, 'Ein Gottesdienst oder Übersetzungsvergleich läuft bereits.');
       room = {
         id: randomBytes(16).toString('hex'), source, targets, index: 0, seconds: 0, characters: 0,
         status: 'live', touched: Date.now(), deadline: Date.now() + maxMinutes * 60_000,
@@ -239,7 +271,8 @@ export function buildServer(env = process.env, providers = createProviders(env))
       if (text && !params.signal.aborted) {
         current.characters += [...text].length * current.targets.length;
         try {
-          translations = await providers.translate({ ...params, text });
+          const context = current.captions.slice(-8).map(caption => caption.text).join('\n').slice(-maxContextLength);
+          translations = await providers.translate({ ...params, text, context });
         } catch (error) {
           console.error('Übersetzung fehlgeschlagen:', error.name);
         }

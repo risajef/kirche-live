@@ -10,10 +10,12 @@ Das Android-Handy in der Tischmitte erfasst **Schweizerdeutsch**. Es sendet Audi
 | --- | --- | --- |
 | Transkription | **Suisse Speech** | API-Schlüssel. Das Echtzeitmodell wählt der Anbieter. Die App sendet Schweizerdeutsch mit `de-CH`. |
 | Transkription | **Microsoft Azure Speech** | Ressourcenname und Schlüssel der Speech-Ressource. Wähle **MAI-Transcribe-2.5** oder **MAI-Transcribe-2** sowie Deutsch oder automatische Spracherkennung. Wenn der Endpunkt `https://kirche-speech.cognitiveservices.azure.com` lautet, ist der Ressourcenname `kirche-speech`. |
+| Transkription | **OpenAI-kompatibel** | HTTPS-Basis-URL, Modell, API-Schlüssel und optionaler Sprachcode. Der Anbieter braucht einen `/audio/transcriptions`-Endpunkt für WAV. |
 | Übersetzung | **Microsoft Azure Translator** | Translator-Schlüssel und bei regionalen Ressourcen die Region. Ohne Kategorie gilt das Standardmodell. Eine Custom-Translator-Kategorie kann für ein eingerichtetes Modell eingetragen werden. |
 | Übersetzung | **DeepL** | API-Schlüssel und Tarif des Kontos. Für API Pro stehen automatisches Routing, bevorzugte Qualität, Qualität und Geschwindigkeit zur Wahl. Die Modellverfügbarkeit kann je Sprachpaar abweichen. |
+| Übersetzung | **OpenAI-kompatibles LLM** | HTTPS-Basis-URL, Modell oder Deployment-Name und API-Schlüssel für einen `/chat/completions`-Endpunkt. |
 
-MAI verarbeitet in der App WAV-Abschnitte von etwa fünf Sekunden. Abschnitte unterhalb der Lautstärkeschwelle werden ausgelassen. Die Zeit für Transkription und Übersetzung kommt hinzu. Microsoft führt Deutsch als unterstützt. Einen eigenen Nachweis für eure Mundart gibt es hier noch nicht. Suisse Speech dokumentiert die Erkennung von Schweizerdeutsch und bleibt die vorausgewählte Option. [MAI Fast Transcription](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe) · [Suisse Speech](https://suisse-speech.ch/docs/speech-to-text/) · [DeepL-Modellwahl](https://developers.deepl.com/api-reference/translate/request-translation)
+MAI und kompatible Transkriptionsanbieter verarbeiten in der App WAV-Abschnitte von etwa fünf Sekunden. Abschnitte unterhalb der Lautstärkeschwelle werden ausgelassen. Die Zeit für Transkription und Übersetzung kommt hinzu. Microsoft führt Deutsch als unterstützt. Einen eigenen Nachweis für eure Mundart gibt es hier noch nicht. Suisse Speech dokumentiert die Erkennung von Schweizerdeutsch und bleibt die vorausgewählte Option. [MAI Fast Transcription](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe) · [Suisse Speech](https://suisse-speech.ch/docs/speech-to-text/) · [DeepL-Modellwahl](https://developers.deepl.com/api-reference/translate/request-translation)
 
 ## Als Gastgeber starten
 
@@ -22,6 +24,16 @@ MAI verarbeitet in der App WAV-Abschnitte von etwa fünf Sekunden. Abschnitte un
 3. Verbinde alle Geräte mit demselben WLAN. Das Gastgeber-Handy benötigt Internetzugang für die APIs. Das WLAN muss IPv4 und direkte Verbindungen zwischen Geräten zulassen.
 4. Wähle bis zu drei Zielsprachen und tippe auf **Raum starten**. Erlaube den Mikrofonzugriff und lass die App geöffnet. Sie hält das Display wach und beendet den Raum, wenn du sie verlässt.
 5. Gäste scannen den QR-Code, schliessen Kopfhörer an und tippen nach der Sprachwahl auf **Vorlesen einschalten**. Fehlt eine lokale Stimme, bleiben die Untertitel sichtbar. Deutsch ist als Transkript verfügbar. Spanisch, Arabisch und Polnisch stehen zusätzlich zur Wahl.
+
+## Übersetzungen vergleichen
+
+1. Hinterlege die Zugangsdaten für **Microsoft Azure Translator** und **OpenAI-kompatibles LLM** in den Cloud-Einstellungen. Speichere danach. Du kannst weiterhin frei auswählen, welcher Dienst im Live-Raum verwendet wird.
+2. Wähle im Hauptfenster die Zielsprachen, tippe auf **Übersetzungen vergleichen** und füge einen kurzen Transkriptausschnitt ein. Optional gibst du die vorherigen Sätze als Kontext mit.
+3. Tippe auf **Vergleichen**. Beide Dienste erhalten denselben Ausschnitt. Nur das LLM erhält den vorherigen Kontext. Die App zeigt beide Antworten und ihre Antwortzeiten. Der Vergleich erzeugt API-Aufrufe bei beiden Anbietern.
+
+Für OpenAI lautet die Basis-URL `https://api.openai.com/v1`. Bei Azure OpenAI v1 wählst du **Azure-Authentifizierung (api-key)** und verwendest den Deployment-Namen als Modell. Basis-URLs enthalten keine Route wie `/chat/completions` oder `/audio/transcriptions`. Du kannst zu jedem Anbieter wechseln, der das jeweilige API-Format unterstützt. Die Sprachvorgabe `de` ist für generisches STT vorausgefüllt. Lass sie leer, wenn der Dienst die Sprache automatisch erkennen soll, oder trage einen unterstützten Sprachcode ein.
+
+Im Live-Raum sieht das LLM zusätzlich bis zu 1’200 Zeichen aus vorherigen Transkriptabschnitten. Es soll nur den neuen Abschnitt übersetzen und Namen, Zahlen und Bibelstellen erhalten. Kann eine Übersetzung nicht gelesen werden, bleibt der Originaltext für die Gäste sichtbar.
 
 ## Kosten und Daten
 

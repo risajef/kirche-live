@@ -114,7 +114,7 @@ public class OnlineServicesTest {
             assertEquals(160_044, audio.length);
             assertEquals("RIFF", new String(audio, 0, 4, java.nio.charset.StandardCharsets.US_ASCII));
             var result = new CompletableFuture<String>();
-            var speech = new BackendSettings.Speech(true, "fake-azure-speech-key", "MAI-Transcribe-2.5", "kirche", "de");
+            var speech = new BackendSettings.Speech(BackendSettings.SpeechProvider.AZURE, "fake-azure-speech-key", "MAI-Transcribe-2.5", "kirche", "de", null);
             services.transcribeMai(speech, audio, (text, issue) -> {
                 if (issue.isEmpty()) result.complete(text);
                 else result.completeExceptionally(new AssertionError(issue));
@@ -136,9 +136,9 @@ public class OnlineServicesTest {
             server.enqueue(new MockResponse().setBody("{\"translations\":[{\"text\":\"Bonjour\"}]}"));
             var services = new OnlineServices(new OkHttpClient(), server.url("/stt/stream"), server.url("/translate"),
                     server.url("/mai"), server.url("/v2/translate"));
-            var config = new BackendSettings.Translator(true, "fake-deepl-key", "", "", true, "prefer_quality_optimized");
+            var config = new BackendSettings.Translator(BackendSettings.TranslatorProvider.DEEPL, "fake-deepl-key", "", "", true, "prefer_quality_optimized", null);
             var result = new CompletableFuture<Map<String, String>>();
-            services.translate(config, "Guten Morgen.", java.util.Collections.singleton("fr"), (translations, issue) -> {
+            services.translate(config, "Guten Morgen.", "", java.util.Collections.singleton("fr"), (translations, issue) -> {
                 if (issue.isEmpty()) result.complete(translations);
                 else result.completeExceptionally(new AssertionError(issue));
             });

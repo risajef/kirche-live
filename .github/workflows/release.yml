@@ -63,6 +63,8 @@ jobs:
           - **Windows x64**. Extract the ZIP and run `kirche-live.exe`. The executable is unsigned.
           - **Linux x64**. Extract the `.tar.gz` and run `./kirche-live` on a glibc-based distribution.
 
+          Use the app’s translation comparison to test Azure Translator against a configurable LLM. All platforms support a configurable OpenAI-compatible transcription endpoint.
+
           On Windows and Linux, open `http://localhost:3000` in your browser after starting the executable.
           EOF
             gh release create "$tag" --verify-tag --draft --title "Kirche Live $tag" \

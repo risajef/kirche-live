@@ -75,6 +75,22 @@
           <p id="providers" class="fine"></p>
         </aside>
       </div>
+      <section class="card monitor" id="comparison" hidden>
+        <h2>Übersetzungen vergleichen</h2>
+        <p>Azure Translator und das LLM erhalten denselben Ausschnitt in den oben gewählten Sprachen. Das LLM kann den vorherigen Kontext berücksichtigen.</p>
+        <p id="comparison-config" class="fine" hidden>Hinterlege in .env einen Azure-Translator-Schlüssel sowie Modell und Schlüssel des LLM.</p>
+        <form id="comparison-form" hidden>
+          <label for="comparison-text">Neuer Transkriptausschnitt</label>
+          <textarea id="comparison-text" required rows="3" maxlength="1800"></textarea>
+          <label for="comparison-context">Vorheriger Kontext (optional)</label>
+          <textarea id="comparison-context" rows="2" maxlength="1200"></textarea>
+          <div class="actions">
+            <button type="submit" id="comparison-run">Vergleichen</button>
+          </div>
+        </form>
+        <p id="comparison-status" role="status" hidden></p>
+        <div class="comparison-results" id="comparison-results"></div>
+      </section>
       <section class="card monitor" id="monitor" hidden>
         <h2>Erkanntes Original</h2>
         <p id="original" dir="auto">Warte auf den ersten Abschnitt.</p>
