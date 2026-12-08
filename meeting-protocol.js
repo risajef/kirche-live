@@ -197,12 +197,13 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
   }
 
   async function draft(meeting) {
-    if (!meeting.turns.length) throw new MeetingError(409, 'Für den Entwurf braucht es ein Transkript.');
+    const turns = meeting.mode === 'live' && !meeting.analyzed ? (await details(meeting)).liveTurns : meeting.turns;
+    if (!turns.length) throw new MeetingError(409, 'Für den Entwurf braucht es ein Transkript.');
     const env = environment();
     const base = (env.MT_LLM_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
     const key = env.MT_LLM_API_KEY || (base === 'https://api.openai.com/v1' && (env.OPENAI_API_KEY || env.OPENAI_STT_API_KEY));
     if (!key || !env.MT_LLM_MODEL) throw new MeetingError(503, 'Konfiguriere Schlüssel und Modell für das LLM in .env.');
-    const transcript = JSON.stringify(meeting.turns.map((turn, index) => ({ source: index + 1, ...turn })));
+    const transcript = JSON.stringify(turns.map((turn, index) => ({ source: index + 1, ...turn })));
     if (transcript.length > 180_000) throw new MeetingError(413, 'Das Transkript ist zu lang für einen einzelnen Entwurf.');
     try {
       const response = await fetcher(base + '/chat/completions', {
@@ -219,7 +220,7 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
       const draft = JSON.parse(result.choices[0].message.content.replace(/^```(?:json)?\s*|\s*```$/g, ''));
       const groups = ['decisions', 'tasks', 'openQuestions'];
       return Object.fromEntries(groups.map(group => [group, draft[group].filter(item =>
-        typeof item?.text === 'string' && Number.isInteger(item.source) && meeting.turns[item.source - 1]
+        typeof item?.text === 'string' && Number.isInteger(item.source) && turns[item.source - 1]
       ).slice(0, 40).map(({ source, text }) => ({ source, text: text.trim().slice(0, 600) }))]));
     } catch {
       throw new MeetingError(502, 'Das LLM konnte keinen lesbaren Entwurf erstellen.');

@@ -11,8 +11,17 @@ import { analysisWindowBytes, bytesPerSecond, wavHeader } from '../public/meetin
 test('MP-04 maintains a two-hour meeting timeline, ranged playback and isolated live speaker labels', async t => {
   const root = await mkdtemp(join(tmpdir(), 'kirche-long-meeting-'));
   const requests = [];
-  const meetings = meetingProtocol(root, () => ({ AZURE_SPEECH_ENDPOINT: 'https://test.invalid', AZURE_SPEECH_KEY: 'test' }),
+  let draftInput;
+  const meetings = meetingProtocol(root, () => ({
+    AZURE_SPEECH_ENDPOINT: 'https://test.invalid', AZURE_SPEECH_KEY: 'test',
+    MT_LLM_BASE_URL: 'https://draft.invalid', MT_LLM_API_KEY: 'test', MT_LLM_MODEL: 'test',
+  }),
     () => 'test', async (url, options) => {
+      if (url === 'https://draft.invalid/chat/completions') {
+        draftInput = JSON.parse(JSON.parse(options.body).messages[1].content);
+        const content = JSON.stringify({ decisions: [{ text: 'Beschluss', source: 1 }], tasks: [], openQuestions: [] });
+        return Response.json({ choices: [{ message: { content } }] });
+      }
       const diarize = JSON.parse(options.body.get('definition')).diarization.enabled;
       const audio = options.body.get('audio');
       const header = Buffer.from(await audio.slice(0, 44).arrayBuffer());
@@ -73,4 +82,8 @@ test('MP-04 maintains a two-hour meeting timeline, ranged playback and isolated 
   assert.equal(requests.at(-1).diarize, false);
   const reopened = await (await fetch(base + prefix)).json();
   assert.deepEqual(reopened.liveTurns, preview.turns);
+  await post(prefix + '/finish');
+  const draft = await (await post(prefix + '/draft')).json();
+  assert.deepEqual(draftInput, [{ source: 1, ...preview.turns[0] }]);
+  assert.deepEqual(draft.decisions, [{ text: 'Beschluss', source: 1 }]);
 });

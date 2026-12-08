@@ -51,7 +51,7 @@ def webAssets = tasks.register('bundleWebAssets', Sync) {
         }
     }
     from('../../public') {
-        include 'protocol.html', 'protocol.js', 'meeting-capture.js', 'meeting-microphone.js', 'meeting-audio.js', 'meeting-import.js', 'meeting-summary.txt', 'styles.css', 'dm-sans*.woff2', 'dm-sans-OFL.txt', 'kirche-live-*.png', 'kirche-live-icon.svg'
+        include 'protocol.html', 'protocol.js', 'meeting-capture.js', 'meeting-microphone.js', 'meeting-audio.js', 'meeting-live-segments.js', 'meeting-import.js', 'segments.js', 'meeting-summary.txt', 'styles.css', 'dm-sans*.woff2', 'dm-sans-OFL.txt', 'kirche-live-*.png', 'kirche-live-icon.svg'
         into 'meeting'
     }
     from('../../public') {

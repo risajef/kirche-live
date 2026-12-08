@@ -1,4 +1,5 @@
 import { bytesPerSecond, maximumRecordingBytes } from './meeting-audio.js';
+import { MeetingLiveSegments } from './meeting-live-segments.js';
 import { startMeetingMicrophone } from './meeting-microphone.js';
 
 const byId = id => document.getElementById('meeting-' + id);
@@ -12,7 +13,6 @@ let recording;
 let pendingAudio;
 let busy = false;
 let meetingProvider = { liveProvider: 'Azure Speech', precisionProvider: 'Azure Speech', diarization: true };
-const renderedLiveTurns = new Set();
 let recordingLease;
 let renewal;
 
@@ -89,8 +89,7 @@ async function unlock(password) {
     if (!meetingProvider.diarization) {
       byId('provider-info').textContent += ' Für die automatische Sprecherzuordnung kann Azure in den erweiterten Einstellungen gewählt werden.';
       byId('analyze').textContent = 'Transkript erstellen';
-      byId('live-help').textContent = 'Für das vollständige Transkript nach der Aufnahme «Transkript erstellen» wählen.';
-      byId('mode').options[0].textContent = 'Präzise · Transkript nach der Aufnahme erstellen';
+      byId('mode').querySelector('[value="precise"]').textContent = 'Präzise · Transkript nach der Aufnahme erstellen';
     }
   }
   await archive();
@@ -143,16 +142,16 @@ function show(data) {
   }
   meeting = data;
   byId('detail').hidden = !meeting;
+  byId('live').hidden = !meeting || meeting.analyzed || meeting.mode !== 'live';
   if (!meeting) return;
   byId('heading').textContent = meeting.title;
   byId('notes').value = meeting.notes;
   byId('analyze').hidden = meeting.analyzed;
   byId('analyze').disabled = Boolean(recording) || (meeting.incremental && !meeting.audioBytes);
-  byId('live').hidden = meeting.analyzed || meeting.mode !== 'live';
   byId('live-turns').replaceChildren();
-  renderedLiveTurns.clear();
-  addLiveTurns(meeting.liveTurns || []);
-  byId('draft').hidden = !meeting.turns.length;
+  const liveTurns = meeting.liveTurns || [];
+  meeting.liveTurns = [];
+  addLiveTurns(liveTurns);
   byId('rename-tools').hidden = !meeting.turns.length;
   const turns = byId('turns');
   turns.replaceChildren();
@@ -180,14 +179,24 @@ function show(data) {
 }
 
 function addLiveTurns(turns) {
+  const list = byId('live-turns');
+  const follow = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
   for (const turn of turns) {
-    const key = JSON.stringify([turn.start, turn.text]);
-    if (renderedLiveTurns.has(key)) continue;
-    renderedLiveTurns.add(key);
     const item = document.createElement('li');
     item.textContent = timeLabel(turn.start) + ' · ' + turn.text;
-    byId('live-turns').append(item);
+    meeting.liveTurns.push(turn);
+    list.append(item);
   }
+  if (follow) list.scrollTop = list.scrollHeight;
+  byId('live-empty').hidden = meeting.liveTurns.length > 0;
+  byId('live-empty').textContent = meeting.finished
+    ? 'Für diese Sitzung liegt noch keine Live-Mitschrift vor.'
+    : 'Sobald jemand spricht, erscheint hier die Mitschrift.';
+  byId('draft').hidden = !transcript().length;
+}
+
+function transcript() {
+  return meeting.analyzed ? meeting.turns : meeting.liveTurns;
 }
 
 function updateSpeakerNames() {
@@ -259,14 +268,17 @@ async function saveChunk(id, data, offset) {
   }
 }
 
-async function finishCapture(id) {
+async function finishCapture(id, previews) {
   const saved = await api('/' + id + '/finish', { method: 'POST' });
   await endRecordingLease();
-  show(saved);
-  await archive(id);
-  status.textContent = meetingProvider.diarization
+  status.textContent = saved.mode === 'live'
+    ? 'Aufnahme gespeichert. Die Live-Mitschrift bleibt im Archiv.'
+    : meetingProvider.diarization
     ? 'Aufnahme gespeichert. Starte die Sprecherzuordnung, wenn du bereit bist.'
     : 'Aufnahme gespeichert. Starte das vollständige Transkript, wenn du bereit bist.';
+  if (previews) await previews;
+  show(previews ? await api('/' + id) : saved);
+  await archive(id);
 }
 
 byId('upload').onclick = () => {
@@ -316,7 +328,6 @@ byId('file').onchange = () => {
 };
 
 function queuePreview(current, offset, length) {
-  if (current.mode !== 'live') return;
   current.previewQueue = current.previewQueue.then(async () => {
     try {
       const { turns } = await api(`/${current.id}/preview?offset=${offset}&length=${length}`, {
@@ -339,7 +350,16 @@ function flushCapture(current) {
 }
 
 function drainCapture(current) {
+  function publishStoredSpeech() {
+    while (current.liveRanges.length) {
+      const { offset, length } = current.liveRanges[0];
+      if (offset + length > current.offset) break;
+      current.liveRanges.shift();
+      queuePreview(current, offset, length);
+    }
+  }
   return current.saving ??= (async () => {
+    publishStoredSpeech();
     while (current.queue.length) {
       const part = current.queue[0];
       const previous = current.offset;
@@ -347,24 +367,31 @@ function drainCapture(current) {
       current.offset = offset;
       current.queue.shift();
       if (meeting?.id === current.id) meeting.audioBytes = offset;
-      queuePreview(current, previous, part.size);
+      publishStoredSpeech();
     }
   })().finally(() => { current.saving = undefined; });
 }
 
+function publishCapturedAudio(current) {
+  flushCapture(current);
+  void drainCapture(current).catch(() => {
+    if (recording === current) stopRecording();
+  });
+}
+
 function collectAudio(current, pcm) {
+  const ranges = current.liveRanges.length;
   const bytes = Math.min(pcm.byteLength, maximumRecordingBytes - current.total);
   if (bytes > 0) {
-    current.parts.push(bytes === pcm.byteLength ? pcm : pcm.slice(0, bytes));
+    const raw = bytes === pcm.byteLength ? pcm : pcm.slice(0, bytes);
+    current.parts.push(raw);
     current.total += bytes;
     current.partBytes += bytes;
+    current.liveDetector?.push(raw);
   }
   if (recording !== current) return;
-  if (current.partBytes >= (current.mode === 'live' ? 12 : 5) * bytesPerSecond) {
-    flushCapture(current);
-    void drainCapture(current).catch(() => {
-      if (recording === current) stopRecording();
-    });
+  if (current.partBytes >= 5 * bytesPerSecond || current.liveRanges.length > ranges) {
+    publishCapturedAudio(current);
   }
   if (current.total >= maximumRecordingBytes || current.total - current.offset > 90 * bytesPerSecond) {
     stopRecording();
@@ -379,7 +406,8 @@ byId('record').onclick = () => {
     let microphone;
     let interrupted;
     const mode = byId('mode').value;
-    const current = { mode, parts: [], queue: [], partBytes: 0, total: 0, offset: 0, previewQueue: Promise.resolve() };
+    const current = { parts: [], queue: [], liveRanges: [], partBytes: 0, total: 0, offset: 0, previewQueue: Promise.resolve() };
+    if (mode === 'live') current.liveDetector = new MeetingLiveSegments(range => current.liveRanges.push(range));
     try {
       microphone = await startMeetingMicrophone(pcm => collectAudio(current, pcm), message => {
         interrupted = message;
@@ -391,6 +419,8 @@ byId('record').onclick = () => {
       resetAudio();
       show(saved);
       recording = current;
+      if (current.liveDetector) byId('live').scrollIntoView({ block: 'nearest' });
+      if (current.liveRanges.length || current.partBytes >= 5 * bytesPerSecond) publishCapturedAudio(current);
       status.textContent = 'Aufnahme läuft …';
       if (interrupted) setTimeout(() => {
         if (recording === current) stopRecording(interrupted);
@@ -406,8 +436,8 @@ byId('record').onclick = () => {
 async function completePending() {
   const current = pendingAudio;
   await drainCapture(current);
-  // Live cloud calls can finish separately. The original local audio is saved first.
-  await finishCapture(current.id);
+  // Save the original first, then let submitted speech sections finish before leaving.
+  await finishCapture(current.id, current.liveDetector ? current.previewQueue : undefined);
   pendingAudio = undefined;
 }
 
@@ -421,6 +451,7 @@ function stopRecording(message) {
       await endRecordingLease();
       throw new Error(message || 'Die Aufnahme enthält kein Audio.');
     }
+    current.liveDetector?.finish();
     flushCapture(current);
     pendingAudio = current;
     await completePending();
@@ -451,6 +482,7 @@ byId('draft').onclick = () => run(async () => {
   if (editInputs().some((input, index) => input.value !== meeting.turns[index].speaker)) {
     throw new Error('Speichere zuerst die korrigierten Sprechernamen.');
   }
+  const turns = transcript().slice();
   const draft = await api('/' + meeting.id + '/draft', { method: 'POST' });
   const preview = byId('draft-content');
   preview.replaceChildren();
@@ -461,7 +493,7 @@ byId('draft').onclick = () => run(async () => {
     preview.append(heading);
     lines.push(name);
     for (const entry of draft[group]) {
-      const start = meeting.turns[entry.source - 1].start;
+      const start = turns[entry.source - 1].start;
       const row = document.createElement('p');
       const audio = document.createElement('button');
       audio.type = 'button';
@@ -487,8 +519,8 @@ byId('draft').onclick = () => run(async () => {
 
 byId('export').onclick = () => {
   const speakers = editInputs();
-  const content = [meeting.title, byId('notes').value, ...meeting.turns.map((turn, i) =>
-    timeLabel(turn.start) + ' · ' + speakers[i].value + '\n' + turn.text)].join('\n\n');
+  const content = [meeting.title, byId('notes').value, ...transcript().map((turn, i) =>
+    [timeLabel(turn.start), speakers[i]?.value ?? turn.speaker].filter(Boolean).join(' · ') + '\n' + turn.text)].join('\n\n');
   if (window.KircheLiveAndroid) {
     window.KircheLiveAndroid.saveProtocol(content);
     return;

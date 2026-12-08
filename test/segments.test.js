@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { bytesPerSecond } from '../public/meeting-audio.js';
+import { MeetingLiveSegments } from '../public/meeting-live-segments.js';
 import { audioFrameSize, audioSampleRate, maxClipSeconds, SpeechSegments } from '../public/segments.js';
 
 function feed(segments, seconds, amplitude) {
@@ -31,6 +33,33 @@ test('continuous speech fits the upload limit and stopping sends the remainder',
   assert.equal(extra.length, 0);
   assert.equal(first.length, maxClipSeconds * audioSampleRate);
   assert.equal(segments.flush().length, audioSampleRate);
+});
+
+test('MP-06 live meeting speech ranges refer to the original PCM across uneven blocks and pauses', () => {
+  const ranges = [];
+  const segments = new MeetingLiveSegments(range => ranges.push(range));
+  const pcm = new Int16Array(audioSampleRate * 9 + 17);
+  pcm.fill(1600, audioSampleRate * 2, audioSampleRate * 5);
+  pcm.fill(2400, audioSampleRate * 8);
+  const send = (start, end) => {
+    for (let offset = start; offset < end; offset += 997) {
+      segments.push(pcm.slice(offset, Math.min(offset + 997, end)).buffer);
+    }
+  };
+  const pause = Math.floor(audioSampleRate * 5.5);
+  send(0, pause);
+  assert.equal(ranges.length, 1);
+  const [first] = ranges;
+  assert.ok(first.offset > 1.79 * bytesPerSecond && first.offset < 2 * bytesPerSecond);
+  assert.ok(first.offset + first.length >= 5 * bytesPerSecond);
+  assert.ok(first.offset + first.length < pause * 2);
+  send(pause, pcm.length);
+  assert.equal(ranges.length, 1);
+  segments.finish();
+  assert.equal(ranges.length, 2);
+  const second = ranges[1];
+  assert.ok(second.offset > 7.79 * bytesPerSecond && second.offset < 8 * bytesPerSecond);
+  assert.equal(second.offset + second.length, pcm.byteLength);
 });
 
 test('file processing skips silence and keeps both phrases in one short clip', () => {

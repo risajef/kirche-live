@@ -31,8 +31,8 @@
         <input id="meeting-title" placeholder="Teamsitzung" maxlength="120">
         <label for="meeting-mode">Aufnahmemodus</label>
         <select id="meeting-mode">
+          <option value="live" selected>Live · Während der Aufnahme mitlesen</option>
           <option value="precise">Präzise · Sprecher nach der Aufnahme zuordnen</option>
-          <option value="live">Live · Transkript während der Aufnahme</option>
         </select>
         <div class="actions">
           <button type="button" id="meeting-record">Aufnehmen</button>
@@ -44,6 +44,11 @@
         <p class="fine">Mikrofon und Dateiimport bis vier Stunden. WAV, MP3, FLAC und Ogg werden im Präzisionsmodus importiert.</p>
         <label for="meeting-select">Gespeicherte Sitzungen</label>
         <select id="meeting-select"><option value="">Sitzung wählen</option></select>
+      </section>
+      <section class="card meeting-card" id="meeting-live" hidden aria-labelledby="meeting-live-heading">
+        <h2 id="meeting-live-heading">Live-Mitschrift</h2>
+        <p id="meeting-live-empty" class="fine">Sobald jemand spricht, erscheint hier die Mitschrift.</p>
+        <ol id="meeting-live-turns" role="log" aria-live="polite" aria-label="Live-Mitschrift" tabindex="0"></ol>
       </section>
       <section class="card meeting-card" id="meeting-detail" hidden>
         <h2 id="meeting-heading"></h2>
@@ -58,11 +63,6 @@
           <input id="meeting-new-name" aria-label="Neuer Sprechername" placeholder="Neuer Name" maxlength="120">
           <button type="button" class="secondary" id="meeting-rename">Alle Beiträge umbenennen</button>
         </div>
-        <section id="meeting-live" hidden aria-label="Vorläufiges Live-Transkript">
-          <h3>Vorläufiges Live-Transkript</h3>
-          <p class="fine" id="meeting-live-help">Für die Sprecherzuordnung nach der Aufnahme «Sprecher zuordnen» wählen.</p>
-          <ol id="meeting-live-turns"></ol>
-        </section>
         <div id="meeting-turns"></div>
         <label for="meeting-notes">Protokollnotizen</label>
         <textarea id="meeting-notes" rows="7" placeholder="Beschlüsse, Aufgaben und offene Punkte"></textarea>

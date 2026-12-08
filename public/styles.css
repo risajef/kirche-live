@@ -216,6 +216,9 @@ textarea {
 .meeting-card { display: grid; gap: .75rem; margin-block: 1rem; }
 .meeting-card h2, .meeting-card p, .meeting-card .actions { margin: 0; }
 .meeting-card audio { width: 100%; }
+#meeting-live-turns { max-height: min(52vh, 28rem); overflow-y: auto; padding-inline-start: 1.3rem; margin: 0; }
+#meeting-live-turns li { overflow-wrap: anywhere; padding-block: .34rem; }
+#meeting-live-turns li + li { border-top: 1px solid var(--line); }
 .meeting-turn { display: grid; grid-template-columns: 5rem minmax(8rem, 12rem) 1fr; gap: .65rem; align-items: start; padding-block: .75rem; }
 .meeting-turn + .meeting-turn { border-top: 1px solid #dedbd4; }
 .meeting-turn p { overflow-wrap: anywhere; }
