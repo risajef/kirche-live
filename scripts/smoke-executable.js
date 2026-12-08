@@ -67,6 +67,8 @@ try {
     ['/capture.js', /registerProcessor/],
     ['/protocol', /Sitzungsprotokoll/],
     ['/protocol.js', /api\/meetings/],
+    ['/meeting-import.js', /importMeetingAudio/],
+    ['/mediabunny.mjs', /BlobSource/],
     ['/languages.js', /Deutsch/],
     ['/translation-languages.js', /Japanisch/],
   ]) {

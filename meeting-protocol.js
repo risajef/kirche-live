@@ -1,8 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, openAsBlob } from 'node:fs';
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { analysisWindowBytes, bytesPerSecond, maximumChunkBytes, maximumRecordingBytes, wavHeader } from './public/meeting-audio.js';
 
 const maximumBytes = 64 * 1024 * 1024;
 const audioTypes = new Map([
@@ -25,18 +26,31 @@ function meetingJson(response, data, status = 200) {
 
 export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetch) {
   const pending = new Set();
+  const previews = new Set();
+  const playback = new Map();
   const directory = id => join(root, id);
   const audioPath = meeting => join(directory(meeting.id), 'audio.' + audioTypes.get(meeting.type));
 
-  async function save(meeting) {
-    const target = join(directory(meeting.id), 'meeting.json');
+  async function writeJson(target, data) {
     const temp = target + '.' + randomUUID();
     try {
-      await writeFile(temp, JSON.stringify(meeting), { mode: 0o600 });
+      await writeFile(temp, JSON.stringify(data), { mode: 0o600 });
       await rename(temp, target);
     } finally {
       await rm(temp, { force: true });
     }
+  }
+
+  const save = meeting => writeJson(join(directory(meeting.id), 'meeting.json'), meeting);
+  async function cachedTurns(target, transcribeWindow) {
+    try {
+      return JSON.parse(await readFile(target, 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    const turns = await transcribeWindow();
+    await writeJson(target, turns);
+    return turns;
   }
 
   async function get(id) {
@@ -48,16 +62,16 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
     }
   }
 
-  async function analyze(meeting) {
+  async function transcribe(audio, type, diarization) {
     const env = environment();
     if (!env.AZURE_SPEECH_ENDPOINT || !env.AZURE_SPEECH_KEY) {
       throw new MeetingError(503, 'Hinterlege unter Anbieterschlüssel die Azure-Speech-Ressourcenadresse und ihren Schlüssel.');
     }
     const form = new FormData();
-    form.set('audio', await openAsBlob(audioPath(meeting), { type: meeting.type }), 'sitzung.' + audioTypes.get(meeting.type));
+    form.set('audio', audio, 'sitzung.' + audioTypes.get(type));
     form.set('definition', JSON.stringify({
       enhancedMode: { enabled: true, model, modelOptions: { timestamps: 'segment' } },
-      diarization: { enabled: true },
+      diarization: { enabled: diarization },
     }));
     let result;
     try {
@@ -73,13 +87,113 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
     }
 
     if (!Array.isArray(result.phrases)) throw new MeetingError(502, 'Azure hat keine Sprecherabschnitte geliefert.');
-    meeting.turns = result.phrases.filter(turn => typeof turn.text === 'string' && turn.text.trim()).map(turn => ({
+    return result.phrases.filter(turn => typeof turn.text === 'string' && turn.text.trim()).map(turn => ({
       speaker: Number.isInteger(turn.speaker) ? 'Sprecher ' + turn.speaker : 'Unbekannt',
       start: Number.isFinite(turn.offsetMilliseconds) ? Math.max(0, turn.offsetMilliseconds) : 0,
       text: turn.text.trim(),
     })).sort((a, b) => a.start - b.start);
+  }
+
+  async function audioWindow(file, start, bytes) {
+    const pcm = new Uint8Array(bytes);
+    const stream = await open(file, 'r');
+    try {
+      let length = 0;
+      while (length < bytes) {
+        const { bytesRead } = await stream.read(pcm, length, bytes - length, 44 + start + length);
+        if (!bytesRead) throw new MeetingError(400, 'Dieser Audioabschnitt ist nicht vollständig.');
+        length += bytesRead;
+      }
+    } finally {
+      await stream.close();
+    }
+    return new Blob([wavHeader(bytes), pcm], { type: 'audio/wav' });
+  }
+
+  async function analyze(meeting) {
+    const file = audioPath(meeting);
+    if (!meeting.incremental) {
+      meeting.turns = await transcribe(await openAsBlob(file, { type: meeting.type }), meeting.type, true);
+    } else {
+      const bytes = (await stat(file)).size - 44;
+      if (bytes <= 0) throw new MeetingError(409, 'Diese Sitzung enthält noch kein Audio.');
+      const turns = [];
+      for (let start = 0; start < bytes; start += analysisWindowBytes) {
+        const window = start / analysisWindowBytes + 1;
+        const size = Math.min(analysisWindowBytes, bytes - start);
+        const target = join(directory(meeting.id), 'analysis-' + start + '-' + size + '.json');
+        const part = await cachedTurns(target, async () => transcribe(await audioWindow(file, start, size), 'audio/wav', true));
+        turns.push(...part.map(turn => ({
+          ...turn, start: turn.start + start / bytesPerSecond * 1000,
+          speaker: bytes > analysisWindowBytes ? `Teil ${window} · ${turn.speaker}` : turn.speaker,
+        })));
+      }
+      meeting.turns = turns;
+    }
     meeting.analyzed = true;
     await save(meeting);
+  }
+
+  async function append(meeting, request, length, offset) {
+    if (!meeting.incremental || meeting.finished || meeting.analyzed) throw new MeetingError(409, 'Die Aufnahme ist bereits abgeschlossen.');
+    if (!Number.isSafeInteger(length) || length < 2 || length > maximumChunkBytes || length % 2 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset % 2 || offset + length > maximumRecordingBytes) {
+      throw new MeetingError(400, 'Ungültiger Audioabschnitt.');
+    }
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const audio = Buffer.concat(chunks);
+    if (audio.length !== length) throw new MeetingError(400, 'Die Audioübertragung war unvollständig.');
+    const file = await open(audioPath(meeting), 'r+');
+    try {
+      const stored = (await file.stat()).size - 44;
+      if (offset < stored && offset + length <= stored) {
+        const existing = Buffer.alloc(length);
+        await file.read(existing, 0, length, 44 + offset);
+        if (audio.equals(existing)) {
+          await file.write(wavHeader(stored), 0, 44, 0);
+          return offset + length;
+        }
+      }
+      if (offset !== stored) throw new MeetingError(409, 'Der Audioabschnitt passt nicht zum gespeicherten Stand.');
+      try {
+        let written = 0;
+        while (written < length) written += (await file.write(audio, written, length - written, 44 + offset + written)).bytesWritten;
+        await file.write(wavHeader(offset + length), 0, 44, 0);
+      } catch (error) {
+        await file.truncate(44 + stored);
+        await file.write(wavHeader(stored), 0, 44, 0);
+        throw error;
+      }
+      return offset + length;
+    } finally {
+      await file.close();
+    }
+  }
+
+  async function preview(meeting, start, length) {
+    const file = audioPath(meeting);
+    if (meeting.mode !== 'live' || start < 0 || !Number.isSafeInteger(start) || start % 2 ||
+        length < 2 || !Number.isSafeInteger(length) || length > maximumChunkBytes || length % 2 ||
+        start + length > (await stat(file)).size - 44) throw new MeetingError(400, 'Ungültiger Live-Abschnitt.');
+    const target = join(directory(meeting.id), 'preview-' + start + '.json');
+    return cachedTurns(target, async () => {
+      const audio = await audioWindow(file, start, length);
+      return (await transcribe(audio, 'audio/wav', false)).map(turn => ({
+        text: turn.text, speaker: 'Live', start: turn.start + start / bytesPerSecond * 1000,
+      }));
+    });
+  }
+
+  async function details(meeting) {
+    if (meeting.incremental) meeting.audioBytes = (await stat(audioPath(meeting))).size - 44;
+    if (meeting.mode === 'live' && !meeting.analyzed) {
+      const entries = (await readdir(directory(meeting.id))).filter(name => /^preview-\d+\.json$/.test(name));
+      entries.sort((a, b) => Number(a.slice(8, -5)) - Number(b.slice(8, -5)));
+      meeting.liveTurns = (await Promise.all(entries.map(async name =>
+        JSON.parse(await readFile(join(directory(meeting.id), name), 'utf8'))))).flat();
+    }
+    return meeting;
   }
 
   async function draft(meeting) {
@@ -112,7 +226,7 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
     }
   }
 
-  return async (request, response, path) => {
+  const handle = async (request, response, path) => {
     const method = request.method;
     const url = new URL(request.url, 'http://localhost');
     const length = Number(request.headers['content-length']);
@@ -124,6 +238,17 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
       })));
       return meetingJson(response, { meetings: meetings.filter(Boolean)
         .map(({ id, title, created }) => ({ id, title, created })).sort((a, b) => b.created - a.created) });
+    }
+    if (path === '/api/meetings/capture' && method === 'POST') {
+      const title = (url.searchParams.get('title') || '').trim().slice(0, 120);
+      const mode = url.searchParams.get('mode');
+      if (!title || !['live', 'precise'].includes(mode)) throw new MeetingError(400, 'Titel oder Aufnahmemodus fehlt.');
+      const meeting = { id: randomUUID(), title, mode, type: 'audio/wav', created: Date.now(),
+        incremental: true, analyzed: false, turns: [], notes: '', audioBytes: 0 };
+      await mkdir(directory(meeting.id), { recursive: true, mode: 0o700 });
+      await writeFile(audioPath(meeting), wavHeader(0), { mode: 0o600 });
+      await save(meeting);
+      return meetingJson(response, meeting, 201);
     }
     if (path === '/api/meetings' && method === 'POST') {
       const type = request.headers['content-type'];
@@ -144,22 +269,57 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
       }
       return meetingJson(response, meeting, 201);
     }
-    const route = /^\/api\/meetings\/([a-f0-9-]{36})(?:\/(audio|analyze|draft))?$/.exec(path);
+    const route = /^\/api\/meetings\/([a-f0-9-]{36})(?:\/(audio|analyze|draft|chunk|finish|preview|playback))?$/.exec(path);
     if (!route) throw new MeetingError(404, 'Protokoll nicht gefunden.');
     const [, id, action] = route;
     if (method === 'GET' && (!action || action === 'audio')) {
       const meeting = await get(id);
-      if (!action) return meetingJson(response, meeting);
+      if (!action) return meetingJson(response, await details(meeting));
       const file = audioPath(meeting);
-      response.writeHead(200, { 'Content-Type': meeting.type, 'Content-Length': (await stat(file)).size });
-      await pipeline(createReadStream(file), response);
+      const total = (await stat(file)).size;
+      const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range || '');
+      const start = range ? Number(range[1]) : 0;
+      const end = range?.[2] ? Math.min(total - 1, Number(range[2])) : total - 1;
+      if (start > end || (request.headers.range && !range)) {
+        response.writeHead(416, { 'Content-Range': `bytes */${total}` });
+        response.end();
+        return;
+      }
+      response.writeHead(range ? 206 : 200, { 'Content-Type': meeting.type, 'Accept-Ranges': 'bytes',
+        'Content-Length': end - start + 1, ...(range && { 'Content-Range': `bytes ${start}-${end}/${total}` }) });
+      await pipeline(createReadStream(file, { start, end }), response);
       return;
+    }
+    if (method === 'POST' && action === 'playback') {
+      await get(id);
+      for (const [key, ticket] of playback) if (ticket.expiry < Date.now()) playback.delete(key);
+      const token = randomBytes(24).toString('hex');
+      playback.set(token, { id, expiry: Date.now() + 8 * 60 * 60_000 });
+      return meetingJson(response, { url: `/api/meetings/${id}/audio?ticket=${token}` });
+    }
+    if (method === 'POST' && action === 'preview') {
+      if (previews.has(id)) throw new MeetingError(409, 'Die Live-Transkription verarbeitet bereits einen Abschnitt.');
+      previews.add(id);
+      try {
+        return meetingJson(response, { turns: await preview(await get(id), Number(url.searchParams.get('offset')),
+          Number(url.searchParams.get('length'))) });
+      } finally { previews.delete(id); }
     }
     if (method !== 'POST' || action === 'audio') throw new MeetingError(405, 'Methode nicht verfügbar.');
     if (pending.has(id)) throw new MeetingError(409, 'Dieses Protokoll wird gerade verarbeitet.');
     pending.add(id);
     try {
       const meeting = await get(id);
+      if (action === 'chunk') {
+        return meetingJson(response, { offset: await append(meeting, request, length, Number(url.searchParams.get('offset'))) });
+      }
+      if (action === 'finish') {
+        if (!meeting.incremental) throw new MeetingError(409, 'Die Aufnahme ist bereits abgeschlossen.');
+        if ((await stat(audioPath(meeting))).size <= 44) throw new MeetingError(400, 'Die Aufnahme enthält kein Audio.');
+        meeting.finished = true;
+        await save(meeting);
+        return meetingJson(response, await details(meeting));
+      }
       if (action === 'draft') return meetingJson(response, await draft(meeting));
       if (action === 'analyze') {
         if (!meeting.analyzed) await analyze(meeting);
@@ -180,9 +340,18 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
         meeting.turns.forEach((turn, i) => { turn.speaker = edits.speakers[i].trim(); });
         await save(meeting);
       }
-      return meetingJson(response, meeting);
+      return meetingJson(response, await details(meeting));
     } finally {
       pending.delete(id);
     }
   };
+  handle.hasPlaybackTicket = (request, path) => {
+    if (request.method !== 'GET') return false;
+    const id = /^\/api\/meetings\/([a-f0-9-]{36})\/audio$/.exec(path)?.[1];
+    if (!id) return false;
+    const token = new URL(request.url, 'http://localhost').searchParams.get('ticket');
+    const ticket = playback.get(token);
+    return ticket?.id === id && ticket.expiry >= Date.now();
+  };
+  return handle;
 }

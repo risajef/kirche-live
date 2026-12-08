@@ -49,6 +49,8 @@ try {
   }
   const notices = [
     'Node.js und mitgelieferte Komponenten', await readFile(nodeLicense, 'utf8'),
+    'Mediabunny 1.66.5 (MPL-2.0) · Source https://www.npmjs.com/package/mediabunny/v/1.66.5',
+    await readFile(join(root, 'node_modules', 'mediabunny', 'LICENSE'), 'utf8'),
     'DM Sans', await readFile(join(root, 'public', 'dm-sans-OFL.txt'), 'utf8'),
   ];
   for (const name of [...packages].sort()) {
@@ -64,6 +66,7 @@ try {
       .filter(file => file.isFile())
       .map(file => [file.name, join(publicDir, file.name)]),
   );
+  assets['mediabunny.mjs'] = join(root, 'node_modules', 'mediabunny', 'dist', 'bundles', 'mediabunny.min.mjs');
   const packageInfo = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   const version = process.env.KIRCHE_BUILD_VERSION || packageInfo.version;
   if (!/^\d{1,4}\.\d{1,3}\.\d{1,3}$/.test(version)) throw new Error('Ungültige Build-Version.');

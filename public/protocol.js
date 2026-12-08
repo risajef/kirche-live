@@ -1,3 +1,5 @@
+import { bytesPerSecond, maximumRecordingBytes } from './meeting-audio.js';
+
 const byId = id => document.getElementById('meeting-' + id);
 const status = byId('status');
 const select = byId('select');
@@ -8,6 +10,7 @@ let audioUrl;
 let recording;
 let pendingAudio;
 let busy = false;
+const renderedLiveTurns = new Set();
 let recordingLease;
 let renewal;
 
@@ -28,7 +31,7 @@ async function endRecordingLease() {
   await release?.();
 }
 
-async function api(path = '', options = {}, audio = false) {
+async function api(path = '', options = {}) {
   const response = await fetch('/api/meetings' + path, {
     ...options, headers: { Authorization: 'Bearer ' + authorization, ...options.headers },
   });
@@ -36,11 +39,11 @@ async function api(path = '', options = {}, audio = false) {
     const problem = await response.json().catch(() => ({}));
     throw new Error(problem.error || 'Die Anfrage ist fehlgeschlagen.');
   }
-  return audio ? response.blob() : response.json();
+  return response.json();
 }
 
 function availability() {
-  for (const id of ['record', 'upload', 'select', 'play', 'analyze', 'save', 'export', 'retry', 'notes', 'title', 'rename', 'draft', 'accept']) {
+  for (const id of ['record', 'upload', 'select', 'play', 'analyze', 'save', 'export', 'retry', 'notes', 'title', 'mode', 'rename', 'draft', 'accept']) {
     byId(id).disabled = busy || Boolean(recording);
   }
   for (const input of byId('turns').querySelectorAll('input, button')) input.disabled = busy || Boolean(recording);
@@ -48,6 +51,7 @@ function availability() {
     byId('record').disabled = true;
     byId('upload').disabled = true;
   }
+  byId('analyze').disabled ||= Boolean(meeting?.incremental && !meeting.audioBytes);
   byId('stop').hidden = !recording;
   byId('record').hidden = Boolean(recording);
   byId('retry').hidden = !pendingAudio;
@@ -113,7 +117,6 @@ function resetAudio() {
   player.removeAttribute('src');
   player.load();
   player.hidden = true;
-  if (audioUrl) URL.revokeObjectURL(audioUrl);
   audioUrl = undefined;
 }
 
@@ -132,6 +135,11 @@ function show(data) {
   byId('heading').textContent = meeting.title;
   byId('notes').value = meeting.notes;
   byId('analyze').hidden = meeting.analyzed;
+  byId('analyze').disabled = Boolean(recording) || (meeting.incremental && !meeting.audioBytes);
+  byId('live').hidden = meeting.analyzed || meeting.mode !== 'live';
+  byId('live-turns').replaceChildren();
+  renderedLiveTurns.clear();
+  addLiveTurns(meeting.liveTurns || []);
   byId('draft').hidden = !meeting.turns.length;
   byId('rename-tools').hidden = !meeting.turns.length;
   const turns = byId('turns');
@@ -159,6 +167,17 @@ function show(data) {
   updateSpeakerNames();
 }
 
+function addLiveTurns(turns) {
+  for (const turn of turns) {
+    const key = JSON.stringify([turn.start, turn.text]);
+    if (renderedLiveTurns.has(key)) continue;
+    renderedLiveTurns.add(key);
+    const item = document.createElement('li');
+    item.textContent = timeLabel(turn.start) + ' · ' + turn.text;
+    byId('live-turns').append(item);
+  }
+}
+
 function updateSpeakerNames() {
   const speaker = byId('speaker');
   const previous = speaker.value;
@@ -184,7 +203,7 @@ function startTime(seconds) {
 
 async function playAudio(seconds) {
   if (!audioUrl) {
-    audioUrl = URL.createObjectURL(await api('/' + meeting.id + '/audio', {}, true));
+    ({ url: audioUrl } = await api('/' + meeting.id + '/playback', { method: 'POST' }));
     player.src = audioUrl;
     player.hidden = false;
   }
@@ -209,55 +228,114 @@ function requireTitle() {
   return title;
 }
 
-async function uploadPending() {
-  status.textContent = 'Audio wird auf dem Gastgebergerät gespeichert …';
-  const { audio, title, type } = pendingAudio;
-  const saved = await api('?title=' + encodeURIComponent(title), {
-    method: 'POST', headers: { 'Content-Type': type }, body: audio,
-  });
-  pendingAudio = undefined;
+async function createCapture(title, mode) {
+  const params = new URLSearchParams({ title, mode });
+  return api('/capture?' + params, { method: 'POST' });
+}
+
+async function saveChunk(id, data, offset) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await api(`/${id}/chunk?offset=${offset}`, {
+        method: 'POST', body: data, signal: AbortSignal.timeout(15_000),
+        headers: { 'Content-Type': 'application/octet-stream' },
+      });
+    } catch (error) {
+      if (attempt >= 2) throw error;
+      await new Promise(resolve => setTimeout(resolve, 350 * (attempt + 1)));
+    }
+  }
+}
+
+async function finishCapture(id) {
+  const saved = await api('/' + id + '/finish', { method: 'POST' });
   await endRecordingLease();
   show(saved);
-  await archive(saved.id);
+  await archive(id);
   status.textContent = 'Aufnahme gespeichert. Starte die Sprecherzuordnung, wenn du bereit bist.';
 }
 
-byId('retry').onclick = () => run(uploadPending);
 byId('upload').onclick = () => {
   if (requireTitle()) byId('file').click();
 };
-const formats = { wav: 'audio/wav', mp3: 'audio/mpeg', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
+
+const importTypes = { wav: 'audio/wav', mp3: 'audio/mpeg', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
+
 byId('file').onchange = () => {
-  const [audio] = byId('file').files;
+  const [file] = byId('file').files;
   byId('file').value = '';
-  if (!audio) return;
-  const type = formats[audio.name.split('.').at(-1).toLowerCase()];
-  if (!type || !audio.size || audio.size > 64 * 1024 * 1024) {
-    status.textContent = 'Wähle eine WAV-, MP3-, FLAC- oder Ogg-Datei bis 64 MB.';
-    return;
-  }
-  pendingAudio = { audio, type, title: requireTitle() };
-  if (pendingAudio.title) run(uploadPending);
+  const title = requireTitle();
+  if (!file || !title) return;
+  run(async () => {
+    const { importMeetingAudio } = await import('./meeting-import.js');
+    await startRecordingLease();
+    let saved;
+    let offset = 0;
+    try {
+      await importMeetingAudio(file, async data => {
+        saved ??= await createCapture(title, 'precise');
+        ({ offset } = await saveChunk(saved.id, data, offset));
+        status.textContent = `Audio wird gespeichert · ${timeLabel(offset / bytesPerSecond * 1000)}`;
+      });
+      await finishCapture(saved.id);
+    } catch (error) {
+      const type = importTypes[file.name.split('.').at(-1).toLowerCase()];
+      if (!saved && type && file.size <= 64 * 1024 * 1024 && error.name === 'NotSupportedError') {
+        const fallback = await api('?title=' + encodeURIComponent(title), {
+          method: 'POST', body: file, headers: { 'Content-Type': type },
+        });
+        show(fallback);
+        await archive(fallback.id);
+        status.textContent = 'Originaldatei gespeichert. Starte die Sprecherzuordnung, wenn du bereit bist.';
+        return;
+      }
+      if (saved && offset > 0) {
+        show(await api('/' + saved.id));
+        await archive(saved.id);
+        throw new Error(error.message + ' Der bereits gespeicherte Teil bleibt im Archiv.');
+      }
+      throw error;
+    } finally {
+      await endRecordingLease();
+    }
+  }, 'Audiodatei wird geöffnet …');
 };
 
-function wav(parts, bytes) {
-  const header = new DataView(new ArrayBuffer(44));
-  function text(offset, value) {
-    for (let i = 0; i < value.length; i++) header.setUint8(offset + i, value.charCodeAt(i));
-  }
-  text(0, 'RIFF');
-  header.setUint32(4, 36 + bytes, true);
-  text(8, 'WAVEfmt ');
-  header.setUint32(16, 16, true);
-  header.setUint16(20, 1, true);
-  header.setUint16(22, 1, true);
-  header.setUint32(24, 16000, true);
-  header.setUint32(28, 32000, true);
-  header.setUint16(32, 2, true);
-  header.setUint16(34, 16, true);
-  text(36, 'data');
-  header.setUint32(40, bytes, true);
-  return new Blob([header.buffer, ...parts], { type: 'audio/wav' });
+function queuePreview(current, offset, length) {
+  if (current.mode !== 'live') return;
+  current.previewQueue = current.previewQueue.then(async () => {
+    try {
+      const { turns } = await api(`/${current.id}/preview?offset=${offset}&length=${length}`, {
+        method: 'POST', signal: AbortSignal.timeout(35_000),
+      });
+      if (meeting?.id === current.id && !meeting.analyzed) addLiveTurns(turns);
+    } catch {
+      if (recording === current && !busy) {
+        status.textContent = 'Ein Live-Abschnitt konnte nicht transkribiert werden. Das Audio bleibt gespeichert.';
+      }
+    }
+  });
+}
+
+function flushCapture(current) {
+  if (!current.parts.length) return;
+  current.queue.push(new Blob(current.parts));
+  current.parts = [];
+  current.partBytes = 0;
+}
+
+function drainCapture(current) {
+  return current.saving ??= (async () => {
+    while (current.queue.length) {
+      const part = current.queue[0];
+      const previous = current.offset;
+      const { offset } = await saveChunk(current.id, part, previous);
+      current.offset = offset;
+      current.queue.shift();
+      if (meeting?.id === current.id) meeting.audioBytes = offset;
+      queuePreview(current, previous, part.size);
+    }
+  })().finally(() => { current.saving = undefined; });
 }
 
 byId('record').onclick = () => {
@@ -275,37 +353,63 @@ byId('record').onclick = () => {
       context = new AudioContext({ sampleRate: 16000 });
       await context.audioWorklet.addModule('/meeting-capture.js');
       const node = new AudioWorkletNode(context, 'meeting-capture', { outputChannelCount: [1] });
-      const parts = [];
-      let bytes = 0;
+      const mode = byId('mode').value;
+      const saved = await createCapture(title, mode);
+      const current = { id: saved.id, mode, stream, node, context, parts: [], queue: [],
+        partBytes: 0, total: 0, offset: 0, previewQueue: Promise.resolve() };
       let stopped;
-      const done = new Promise(resolve => { stopped = resolve; });
+      current.done = new Promise(resolve => { stopped = resolve; });
+      resetAudio();
+      show(saved);
+      recording = current;
       node.port.onmessage = ({ data }) => {
         if (data.done) return stopped();
-        parts.push(data.pcm);
-        bytes += data.pcm.byteLength;
+        const bytes = Math.min(data.pcm.byteLength, maximumRecordingBytes - current.total);
+        if (bytes > 0) {
+          current.parts.push(bytes === data.pcm.byteLength ? data.pcm : data.pcm.slice(0, bytes));
+          current.total += bytes;
+          current.partBytes += bytes;
+        }
+        if (recording !== current) return;
+        if (current.partBytes >= (mode === 'live' ? 12 : 5) * bytesPerSecond) {
+          flushCapture(current);
+          void drainCapture(current).catch(() => {
+            if (recording === current) stopRecording();
+          });
+        }
+        if (current.total >= maximumRecordingBytes || current.total - current.offset > 90 * bytesPerSecond) {
+          stopRecording();
+        }
       };
       context.createMediaStreamSource(stream).connect(node).connect(context.destination);
       await context.resume();
-      const timer = setTimeout(stopRecording, 30 * 60 * 1000);
-      const interrupted = () => { if (recording) stopRecording(); };
-      stream.getAudioTracks()[0].addEventListener('ended', interrupted, { once: true });
-      recording = { title, stream, node, context, timer, done, parts, bytes: () => bytes };
+      stream.getAudioTracks()[0].addEventListener('ended', () => {
+        if (recording === current) stopRecording();
+      }, { once: true });
       status.textContent = 'Aufnahme läuft …';
-    } catch {
+    } catch (error) {
+      recording = undefined;
       stream?.getTracks().forEach(track => track.stop());
       await endRecordingLease();
       if (context) await context.close();
-      throw new Error('Das Mikrofon konnte nicht gestartet werden. Prüfe die Browserberechtigungen.');
+      throw error;
     }
   });
 };
+
+async function completePending() {
+  const current = pendingAudio;
+  await drainCapture(current);
+  // Live cloud calls can finish separately. The original local audio is saved first.
+  await finishCapture(current.id);
+  pendingAudio = undefined;
+}
 
 function stopRecording() {
   if (!recording) return;
   const current = recording;
   run(async () => {
     recording = undefined;
-    clearTimeout(current.timer);
     current.node.port.postMessage('stop');
     let timeout;
     try {
@@ -315,14 +419,17 @@ function stopRecording() {
       current.stream.getTracks().forEach(track => track.stop());
       await current.context.close();
     }
-    if (!current.bytes()) {
+    if (!current.total) {
       await endRecordingLease();
       throw new Error('Die Aufnahme enthält kein Audio.');
     }
-    pendingAudio = { title: current.title, type: 'audio/wav', audio: wav(current.parts, current.bytes()) };
-    await uploadPending();
+    flushCapture(current);
+    pendingAudio = current;
+    await completePending();
   });
 }
+
+byId('retry').onclick = () => run(completePending, 'Audio wird gespeichert …');
 byId('stop').onclick = stopRecording;
 
 byId('analyze').onclick = () => run(async () => {

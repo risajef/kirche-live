@@ -60,6 +60,45 @@ public class MeetingServerTest {
         }
     }
 
+    @Test public void incrementalAudioSupportsIdempotentChunksAndRangedPlayback() throws Exception {
+        var directory = temporary.newFolder().toPath();
+        MeetingServer server = new MeetingServer(null, directory, null, null);
+        server.start(5_000, true);
+        try {
+            var client = new OkHttpClient();
+            var endpoint = server.origin() + "/api/meetings";
+            String token = "Bearer " + server.url().split("#")[1];
+            var empty = RequestBody.create(new byte[0], null);
+            String id;
+            try (Response created = client.newCall(new Request.Builder().url(endpoint + "/capture?mode=live&title=Test")
+                    .header("Authorization", token).post(empty).build()).execute()) {
+                assertEquals(201, created.code());
+                id = new JSONObject(created.body().string()).getString("id");
+            }
+            byte[] chunk = { 1, 2, 3, 4 };
+            for (int retry = 0; retry <= 1; retry++) {
+                try (Response appended = client.newCall(new Request.Builder().url(endpoint + "/" + id + "/chunk?offset=0")
+                        .header("Authorization", token).post(RequestBody.create(chunk, null)).build()).execute()) {
+                    assertEquals(200, appended.code());
+                    assertEquals(chunk.length, new JSONObject(appended.body().string()).getInt("offset"));
+                }
+            }
+            String url;
+            try (Response ticket = client.newCall(new Request.Builder().url(endpoint + "/" + id + "/playback")
+                    .header("Authorization", token).post(empty).build()).execute()) {
+                assertEquals(200, ticket.code());
+                url = new JSONObject(ticket.body().string()).getString("url");
+            }
+            try (Response fetched = client.newCall(new Request.Builder().url(server.origin() + url)
+                    .header("Range", "bytes=44-47").build()).execute()) {
+                assertEquals(206, fetched.code());
+                assertArrayEquals(chunk, fetched.body().bytes());
+            }
+        } finally {
+            server.stop();
+        }
+    }
+
     @Test public void maiReturnsTimestampedSpeakers() throws Exception {
         try (var azure = new MockWebServer()) {
             azure.enqueue(new MockResponse().setBody("""

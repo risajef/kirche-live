@@ -27,7 +27,7 @@ MAI und kompatible Transkriptionsanbieter verarbeiten in der App WAV-Abschnitte 
 
 ## Privates Sitzungsprotokoll
 
-Öffne **Sitzungsprotokoll** in der App. Das Handy startet dafür einen lokalen Server und zeigt dieselbe Oberfläche wie Windows und Linux. Du kannst bis zu 30 Minuten mit dem Mikrofon aufnehmen oder WAV, MP3, FLAC und Ogg-Opus bis 64 MB importieren.
+Öffne **Sitzungsprotokoll** in der App. Das Handy startet dafür einen lokalen Server und zeigt dieselbe Oberfläche wie Windows und Linux. Du kannst bis zu vier Stunden mit dem Mikrofon aufnehmen oder WAV, MP3, FLAC und Ogg im Präzisionsmodus importieren. **Live** zeigt ein vorläufiges Transkript während der Aufnahme. **Präzise** speichert die Aufnahme lokal, bis du die Sprecherzuordnung startest.
 
 Speichere in den Cloud-Einstellungen die **Azure-Speech-Ressource** und ihren Schlüssel. Für **Sprecher zuordnen** verwendet das Protokoll MAI-Transcribe 2.5. Die in den Cloud-Einstellungen ausgewählte Spracherkennung gilt für den Live-Raum. Das Protokoll behält Originalaudio, Sprecherzuordnung und Notizen im privaten App-Speicher. Tippe auf eine Zeitmarke, um die betreffende Stelle abzuspielen. Beim Textexport wählst du den Zielordner über die Android-Dateiauswahl.
 
@@ -51,9 +51,10 @@ Das Gastgeber-Handy sendet Audio und Text nur an die für den jeweiligen Verarbe
 
 ## APK bauen
 
-Mit JDK 17 und Android SDK 35 auf Linux oder in GitHub Actions:
+Mit Node.js, JDK 17 und Android SDK 35 auf Linux oder in GitHub Actions:
 
 ```sh
+npm ci
 cd android
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```

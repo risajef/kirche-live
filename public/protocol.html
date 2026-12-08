@@ -18,7 +18,7 @@
   </header>
   <main class="meeting">
     <h1>Sitzungsprotokoll</h1>
-    <p>Privat auf diesem Gastgebergerät. Für die Sprecherzuordnung wird die Aufnahme an Azure Speech gesendet.</p>
+    <p>Privates Protokoll auf diesem Gerät. Im Live-Modus verarbeitet Azure Speech das Audio während der Aufnahme, im Präzisionsmodus erst auf Anfrage.</p>
     <form id="meeting-login" class="card operator-login">
       <label for="meeting-password">Kennwort der Technik</label>
       <input id="meeting-password" type="password" autocomplete="current-password" required maxlength="256">
@@ -29,6 +29,11 @@
       <section class="card meeting-card">
         <label for="meeting-title">Titel für neue Sitzung</label>
         <input id="meeting-title" placeholder="Teamsitzung" maxlength="120">
+        <label for="meeting-mode">Aufnahmemodus</label>
+        <select id="meeting-mode">
+          <option value="precise">Präzise · Sprecher nach der Aufnahme zuordnen</option>
+          <option value="live">Live · Transkript während der Aufnahme</option>
+        </select>
         <div class="actions">
           <button type="button" id="meeting-record">Aufnehmen</button>
           <button type="button" id="meeting-stop" hidden>Aufnahme stoppen</button>
@@ -36,7 +41,7 @@
           <button type="button" id="meeting-retry" class="secondary" hidden>Audio erneut speichern</button>
           <input type="file" id="meeting-file" accept=".wav,.mp3,.flac,.ogg,.opus" hidden>
         </div>
-        <p class="fine">Bis 30 Min. pro Mikrofonaufnahme. Importiert werden WAV, MP3, FLAC und Ogg bis 64 MB.</p>
+        <p class="fine">Mikrofon und Dateiimport bis vier Stunden. WAV, MP3, FLAC und Ogg werden im Präzisionsmodus importiert.</p>
         <label for="meeting-select">Gespeicherte Sitzungen</label>
         <select id="meeting-select"><option value="">Sitzung wählen</option></select>
       </section>
@@ -53,6 +58,11 @@
           <input id="meeting-new-name" aria-label="Neuer Sprechername" placeholder="Neuer Name" maxlength="120">
           <button type="button" class="secondary" id="meeting-rename">Alle Beiträge umbenennen</button>
         </div>
+        <section id="meeting-live" hidden aria-label="Vorläufiges Live-Transkript">
+          <h3>Vorläufiges Live-Transkript</h3>
+          <p class="fine">Für die Sprecherzuordnung nach der Aufnahme «Sprecher zuordnen» wählen.</p>
+          <ol id="meeting-live-turns"></ol>
+        </section>
         <div id="meeting-turns"></div>
         <label for="meeting-notes">Protokollnotizen</label>
         <textarea id="meeting-notes" rows="7" placeholder="Beschlüsse, Aufgaben und offene Punkte"></textarea>

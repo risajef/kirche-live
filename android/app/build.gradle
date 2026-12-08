@@ -45,13 +45,26 @@ dependencies {
 }
 
 def webAssets = tasks.register('bundleWebAssets', Sync) {
+    doFirst {
+        if (!rootProject.file('../node_modules/mediabunny/dist/bundles/mediabunny.min.mjs').exists()) {
+            throw new GradleException('Web-Abhängigkeiten fehlen. Starte npm ci im Projektordner.')
+        }
+    }
     from('../../public') {
-        include 'protocol.html', 'protocol.js', 'meeting-capture.js', 'meeting-summary.txt', 'styles.css', 'dm-sans*.woff2', 'dm-sans-OFL.txt', 'kirche-live-*.png', 'kirche-live-icon.svg'
+        include 'protocol.html', 'protocol.js', 'meeting-capture.js', 'meeting-audio.js', 'meeting-import.js', 'meeting-summary.txt', 'styles.css', 'dm-sans*.woff2', 'dm-sans-OFL.txt', 'kirche-live-*.png', 'kirche-live-icon.svg'
         into 'meeting'
     }
     from('../../public') {
         include 'kirche-live-*.png', 'kirche-live-icon.svg'
         into 'guest'
+    }
+    from('../../node_modules/mediabunny/dist/bundles/mediabunny.min.mjs') {
+        rename { 'mediabunny.mjs' }
+        into 'meeting'
+    }
+    from('../../node_modules/mediabunny/LICENSE') {
+        rename { 'mediabunny-LICENSE.txt' }
+        into 'meeting'
     }
     into layout.buildDirectory.dir('generated/webAssets')
 }

@@ -30,6 +30,9 @@ const assets = {
   '/protocol': ['protocol.html', 'text/html'],
   '/protocol.js': ['protocol.js', 'text/javascript'],
   '/meeting-capture.js': ['meeting-capture.js', 'text/javascript'],
+  '/meeting-audio.js': ['meeting-audio.js', 'text/javascript'],
+  '/meeting-import.js': ['meeting-import.js', 'text/javascript'],
+  '/mediabunny.mjs': ['mediabunny.mjs', 'text/javascript'],
   '/app.js': ['app.js', 'text/javascript'],
   '/capture.js': ['capture.js', 'text/javascript'],
   '/segments.js': ['segments.js', 'text/javascript'],
@@ -341,7 +344,7 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     if (path === '/protocol' || path === '/api/meetings' || path.startsWith('/api/meetings/')) {
       if (!meetings || !localRequest(request)) throw new HttpError(404, 'Diese Ansicht ist nur am Gastgebergerät verfügbar.');
       if (path !== '/protocol') {
-        auth(request);
+        if (!meetings.hasPlaybackTicket(request, path)) auth(request);
         if (!sameOrigin(request)) throw new HttpError(403, 'Öffne das Protokoll über localhost auf dem Gastgebergerät.');
         if (path === '/api/meetings/recording' && method === 'POST') {
           const { id, active } = await parseInput(request);
@@ -360,7 +363,8 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
       const binary = !type.startsWith('text/');
       const contents = isSea()
         ? binary ? Buffer.from(getAsset(file)) : getAsset(file, 'utf8')
-        : await readFile(new URL(`./public/${file}`, import.meta.url));
+        : await readFile(new URL(file === 'mediabunny.mjs'
+          ? './node_modules/mediabunny/dist/bundles/mediabunny.min.mjs' : `./public/${file}`, import.meta.url));
       response.writeHead(200, { 'Content-Type': binary ? type : `${type}; charset=utf-8` });
       response.end(contents);
       return;

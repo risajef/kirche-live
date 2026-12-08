@@ -149,10 +149,15 @@ final class OnlineServices {
     }
 
     JSONArray diarizeMai(String resource, String key, File audio, String type) throws IOException, JSONException {
+        return meetingTranscription(resource, key, audio, type, true);
+    }
+
+    JSONArray meetingTranscription(String resource, String key, File audio, String type, boolean diarization)
+            throws IOException, JSONException {
         HttpUrl endpoint = maiEndpoint != null ? maiEndpoint : HttpUrl.get(
                 "https://" + resource + ".cognitiveservices.azure.com/speechtotext/transcriptions:transcribe");
         String definition = "{\"enhancedMode\":{\"enabled\":true,\"model\":\"MAI-Transcribe-2.5\","
-                + "\"modelOptions\":{\"timestamps\":\"segment\"}},\"diarization\":{\"enabled\":true}}";
+                + "\"modelOptions\":{\"timestamps\":\"segment\"}},\"diarization\":{\"enabled\":" + diarization + "}}";
         RequestBody body = new MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("definition", definition)
                 .addFormDataPart("audio", audio.getName(), RequestBody.create(audio, MediaType.get(type)))
