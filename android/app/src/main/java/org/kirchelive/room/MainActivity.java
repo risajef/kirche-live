@@ -7,9 +7,13 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
@@ -44,8 +48,6 @@ import okhttp3.WebSocket;
 import okio.ByteString;
 
 public final class MainActivity extends Activity {
-    private static final int INK = Color.rgb(36, 70, 59);
-    private static final int PAPER = Color.rgb(245, 243, 238);
     private static final int PERMISSION_REQUEST = 1;
     private static final int MAX_TARGETS = 3;
     private final Map<String, CheckBox> choices = new LinkedHashMap<>();
@@ -54,6 +56,7 @@ public final class MainActivity extends Activity {
     private TextView status;
     private TextView link;
     private TextView transcript;
+    private Typeface dmSans;
     private ImageView qr;
     private Button start;
     private Button stop;
@@ -94,13 +97,12 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        dmSans = getResources().getFont(R.font.dm_sans);
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(PAPER);
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(dp(24), dp(22), dp(24), dp(28));
+        scroll.setBackgroundColor(getColor(R.color.vineyard_paper));
+        LinearLayout page = column();
         scroll.setFillViewport(true);
-        scroll.addView(layout);
+        scroll.addView(page);
         scroll.setOnApplyWindowInsetsListener((view, insets) -> {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -110,18 +112,42 @@ public final class MainActivity extends Activity {
         });
         setContentView(scroll);
 
-        LinearLayout brand = new LinearLayout(this);
-        brand.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout masthead = new LinearLayout(this);
+        masthead.setGravity(Gravity.CENTER_VERTICAL);
+        masthead.setMinimumHeight(dp(62));
+        masthead.setPadding(dp(20), dp(8), dp(20), dp(8));
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.kirche_live_mark);
-        LinearLayout.LayoutParams markSize = new LinearLayout.LayoutParams(dp(44), dp(44));
-        markSize.setMarginEnd(dp(10));
-        brand.addView(mark, markSize);
-        TextView title = text("kirche live", 34);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        brand.addView(title);
-        layout.addView(brand);
-        releaseNotice = new Button(this);
+        LinearLayout.LayoutParams markSize = new LinearLayout.LayoutParams(dp(32), dp(32));
+        markSize.setMarginEnd(dp(9));
+        masthead.addView(mark, markSize);
+        TextView brand = text("kirche", 20);
+        brand.setFontVariationSettings("'wght' 800");
+        brand.setLetterSpacing(-.04f);
+        masthead.addView(brand);
+        TextView live = text(" live", 20);
+        live.setFontVariationSettings("'wght' 500");
+        live.setLetterSpacing(-.04f);
+        masthead.addView(live);
+        page.addView(masthead);
+        View divider = new View(this);
+        divider.setBackgroundColor(getColor(R.color.vineyard_line));
+        page.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
+
+        LinearLayout layout = column();
+        layout.setPadding(dp(20), dp(16), dp(20), dp(24));
+        page.addView(layout);
+        TextView title = text("Live-Übersetzung", 30);
+        title.setLetterSpacing(-.045f);
+        title.setFontVariationSettings("'wght' 700");
+        if (android.os.Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+        layout.addView(title);
+        layout.addView(muted("Tischdolmetscher · Schweizerdeutsch", 15));
+        addGap(layout, 14);
+        meeting = action("Sitzungsprotokoll", false);
+        meeting.setOnClickListener(view -> openMeeting());
+        layout.addView(meeting);
+        releaseNotice = action("", false);
         releaseNotice.setVisibility(View.GONE);
         layout.addView(releaseNotice);
         releaseCheck = ReleaseUpdate.check(BuildConfig.VERSION_NAME, release -> handler.post(() -> {
@@ -141,66 +167,85 @@ public final class MainActivity extends Activity {
                     })
                     .setNegativeButton("Später", null).show());
         }));
-        layout.addView(text("Tischdolmetscher · Schweizerdeutsch", 17));
-        addGap(layout, 16);
-        backendSettings = new BackendSettings(this);
-        settings = new Button(this);
-        settings.setText("Cloud-Einstellungen");
-        settings.setOnClickListener(view -> BackendSettingsDialog.show(this, backendSettings, this::updateBackendSummary));
-        layout.addView(settings);
-        backendSummary = text("", 15);
-        layout.addView(backendSummary);
-        updateBackendSummary();
-        compare = new Button(this);
-        compare.setText("Übersetzungen vergleichen");
-        compare.setOnClickListener(view -> compareTranslations());
-        layout.addView(compare);
-        meeting = new Button(this);
-        meeting.setText("Sitzungsprotokoll");
-        meeting.setOnClickListener(view -> openMeeting());
-        layout.addView(meeting);
-        addGap(layout, 16);
-        layout.addView(text("Zielsprachen für Raum und Vergleich (bis zu drei)", 17));
-        addLanguage(layout, "en", "English", true);
-        addLanguage(layout, "fr", "Français", true);
-        addLanguage(layout, "uk", "Українська", true);
-        addLanguage(layout, "es", "Español", false);
-        addLanguage(layout, "ar", "العربية", false);
-        addLanguage(layout, "pl", "Polski", false);
-        addGap(layout, 12);
-        TextView roomTitleLabel = text("Sitzungsname (optional)", 16);
-        layout.addView(roomTitleLabel);
+        addGap(layout, 14);
+        LinearLayout controls = card(layout);
+        TextView languages = text("Zielsprachen für Raum und Vergleich", 15);
+        languages.setFontVariationSettings("'wght' 680");
+        controls.addView(languages);
+        controls.addView(muted("Bis zu drei Sprachen", 14));
+        addGap(controls, 8);
+        LinearLayout first = languageRow(controls);
+        addLanguage(first, "en", "English", true, true);
+        addLanguage(first, "fr", "Français", true, false);
+        LinearLayout second = languageRow(controls);
+        addLanguage(second, "uk", "Українська", true, true);
+        addLanguage(second, "es", "Español", false, false);
+        LinearLayout third = languageRow(controls);
+        addLanguage(third, "ar", "العربية", false, true);
+        addLanguage(third, "pl", "Polski", false, false);
+        addGap(controls, 10);
+
+        TextView roomTitleLabel = text("Sitzungsname (optional)", 15);
+        roomTitleLabel.setFontVariationSettings("'wght' 680");
+        controls.addView(roomTitleLabel);
+        addGap(controls, 4);
         roomTitle = new EditText(this);
         roomTitle.setId(View.generateViewId());
         roomTitleLabel.setLabelFor(roomTitle.getId());
         roomTitle.setSingleLine();
+        roomTitle.setTypeface(dmSans);
+        roomTitle.setTextSize(16);
+        roomTitle.setMinHeight(dp(48));
+        roomTitle.setPadding(dp(12), dp(6), dp(12), dp(6));
+        StateListDrawable field = new StateListDrawable();
+        field.addState(new int[]{android.R.attr.state_focused}, surface(R.color.vineyard_paper, R.color.vineyard_accent));
+        field.addState(new int[]{}, surface(R.color.vineyard_paper, R.color.vineyard_field_border));
+        roomTitle.setBackgroundTintList(null);
+        roomTitle.setBackground(field);
         roomTitle.setFilters(new InputFilter[] { new InputFilter.LengthFilter(120) });
         roomTitle.setHint("Wird automatisch vergeben");
-        layout.addView(roomTitle);
-        start = new Button(this);
-        start.setText("Raum starten");
+        controls.addView(roomTitle);
+        addGap(controls, 10);
+        start = action("Raum starten", true);
         start.setOnClickListener(view -> requestStart());
-        layout.addView(start);
-        stop = new Button(this);
-        stop.setText("Raum beenden");
+        controls.addView(start);
+        stop = action("Raum beenden", true);
         stop.setVisibility(View.GONE);
         stop.setOnClickListener(view -> stopSession("Raum beendet."));
-        layout.addView(stop);
-        status = text("Verbinde das Gastgeber-Handy und die Gäste mit demselben WLAN. Das Gastgeber-Handy braucht Internet.", 16);
+        controls.addView(stop);
+        addGap(controls, 8);
+        status = muted("Verbinde das Gastgeber-Handy und die Gäste mit demselben WLAN. Das Gastgeber-Handy braucht Internet.", 14);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        layout.addView(status);
+        controls.addView(status);
         qr = new ImageView(this);
         qr.setContentDescription("QR-Code für Gäste");
         qr.setVisibility(View.GONE);
         LinearLayout.LayoutParams qrSize = new LinearLayout.LayoutParams(-1, dp(240));
         qrSize.topMargin = dp(8);
-        layout.addView(qr, qrSize);
-        link = text("", 15);
+        controls.addView(qr, qrSize);
+        link = muted("", 15);
         link.setTextIsSelectable(true);
-        layout.addView(link);
+        link.setVisibility(View.GONE);
+        controls.addView(link);
         transcript = text("", 18);
         transcript.setTextIsSelectable(true);
-        layout.addView(transcript);
+        transcript.setVisibility(View.GONE);
+        controls.addView(transcript);
+
+        addGap(layout, 14);
+        LinearLayout providers = card(layout);
+        backendSettings = new BackendSettings(this);
+        settings = action("Cloud-Einstellungen", false);
+        settings.setOnClickListener(view -> BackendSettingsDialog.show(this, backendSettings, this::updateBackendSummary));
+        providers.addView(settings);
+        addGap(providers, 6);
+        backendSummary = muted("", 14);
+        providers.addView(backendSummary);
+        updateBackendSummary();
+        addGap(providers, 8);
+        compare = action("Übersetzungen vergleichen", false);
+        compare.setOnClickListener(view -> compareTranslations());
+        providers.addView(compare);
     }
 
     private void updateBackendSummary() {
@@ -216,21 +261,92 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void addLanguage(LinearLayout layout, String code, String label, boolean selected) {
+    private LinearLayout column() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout card(LinearLayout parent) {
+        LinearLayout card = column();
+        card.setBackground(surface(R.color.vineyard_paper, R.color.vineyard_line));
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        parent.addView(card);
+        return card;
+    }
+
+    private GradientDrawable surface(int fill, int border) {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(getColor(fill));
+        background.setStroke(dp(1), getColor(border));
+        background.setCornerRadius(dp(3));
+        return background;
+    }
+
+    private Button action(String label, boolean primary) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTypeface(dmSans);
+        button.setTextSize(15);
+        button.setLetterSpacing(0);
+        button.setFontVariationSettings("'wght' 650");
+        button.setMinHeight(dp(48));
+        button.setPadding(dp(12), dp(8), dp(12), dp(8));
+        button.setStateListAnimator(null);
+        button.setBackgroundTintList(null);
+        int[][] states = {new int[]{-android.R.attr.state_enabled}, new int[]{}};
+        button.setTextColor(new ColorStateList(states, new int[]{
+                getColor(R.color.vineyard_muted),
+                getColor(primary ? R.color.vineyard_paper : R.color.vineyard_accent)
+        }));
+        StateListDrawable background = new StateListDrawable();
+        background.addState(states[0], surface(R.color.vineyard_pale, R.color.vineyard_line));
+        background.addState(states[1], surface(primary ? R.color.vineyard_accent : R.color.vineyard_paper, R.color.vineyard_accent));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(
+                primary ? 0x33FFFFFF : 0x22C42B4A), background, null));
+        return button;
+    }
+
+    private LinearLayout languageRow(LinearLayout parent) {
+        LinearLayout row = new LinearLayout(this);
+        LinearLayout.LayoutParams spacing = new LinearLayout.LayoutParams(-1, -2);
+        spacing.bottomMargin = dp(6);
+        parent.addView(row, spacing);
+        return row;
+    }
+
+    private void addLanguage(LinearLayout layout, String code, String label, boolean selected, boolean first) {
         CheckBox box = new CheckBox(this);
         box.setText(label);
-        box.setTextColor(INK);
-        box.setTextSize(16);
+        box.setTypeface(dmSans);
+        box.setTextColor(getColor(R.color.vineyard_ink));
+        box.setTextSize(15);
+        box.setMinHeight(dp(48));
+        box.setPadding(dp(6), dp(4), dp(6), dp(4));
+        StateListDrawable background = new StateListDrawable();
+        background.addState(new int[]{android.R.attr.state_checked}, surface(R.color.vineyard_pale, R.color.vineyard_line));
+        background.addState(new int[]{}, surface(R.color.vineyard_paper, R.color.vineyard_line));
+        box.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22C42B4A), background, null));
         box.setChecked(selected);
         choices.put(code, box);
-        layout.addView(box);
+        LinearLayout.LayoutParams width = new LinearLayout.LayoutParams(0, -2, 1);
+        if (first) width.setMarginEnd(dp(6));
+        layout.addView(box, width);
     }
 
     private TextView text(String value, int size) {
         TextView text = new TextView(this);
+        text.setTypeface(dmSans);
         text.setText(value);
-        text.setTextColor(INK);
+        text.setTextColor(getColor(R.color.vineyard_ink));
         text.setTextSize(size);
+        return text;
+    }
+
+    private TextView muted(String value, int size) {
+        TextView text = text(value, size);
+        text.setTextColor(getColor(R.color.vineyard_muted));
         return text;
     }
 
@@ -388,9 +504,11 @@ public final class MainActivity extends Activity {
             String url = current.room.joinUrl();
             qr.setImageBitmap(qrFor(url));
             qr.setVisibility(View.VISIBLE);
-            qr.requestRectangleOnScreen(new android.graphics.Rect(0, 0, qr.getWidth(), dp(240)), false);
             link.setText(url);
-            transcript.setText("");
+            link.setVisibility(View.VISIBLE);
+            qr.post(() -> {
+                if (session == current) qr.requestRectangleOnScreen(new android.graphics.Rect(0, 0, qr.getWidth(), qr.getHeight()), false);
+            });
             var speech = current.backends.speech();
             status.setText(speech.streaming() && speech.key().startsWith("sv_test_")
                     ? "Suisse-Speech-Sandbox aktiv. Die Gäste erhalten synthetische Beispieltexte."
@@ -453,6 +571,7 @@ public final class MainActivity extends Activity {
     private void onSpeech(Session current, String text) {
         if (session != current || current.room == null) return;
         transcript.setText(text);
+        transcript.setVisibility(View.VISIBLE);
         if (current.pending.size() >= 6) {
             current.pending.removeFirst();
             status.setText("Übersetzung ist ausgelastet. Ein Abschnitt wurde übersprungen.");
@@ -506,7 +625,9 @@ public final class MainActivity extends Activity {
         qr.setVisibility(View.GONE);
         qr.setImageDrawable(null);
         link.setText("");
+        link.setVisibility(View.GONE);
         transcript.setText("");
+        transcript.setVisibility(View.GONE);
         status.setText(message);
         setBusy(false);
     }

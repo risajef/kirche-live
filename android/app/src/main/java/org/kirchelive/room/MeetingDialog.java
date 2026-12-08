@@ -44,7 +44,7 @@ public final class MeetingDialog {
         server = new MeetingServer(activity.getAssets(), activity.getFilesDir().toPath().resolve("meetings"), settings, online);
         server.start(15_000, true);
         web = new WebView(activity);
-        dialog = new Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar) {
+        dialog = new Dialog(activity, R.style.AppTheme) {
             @Override public void onBackPressed() {
                 web.evaluateJavascript("document.getElementById(\"protocol-home\").click()", null);
             }

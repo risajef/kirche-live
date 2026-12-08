@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="kirche_live_icon_background">#ffffff</color>
+    <color name="vineyard_paper">#ffffff</color>
+    <color name="vineyard_ink">#1a1517</color>
+    <color name="vineyard_muted">#5a3c42</color>
+    <color name="vineyard_accent">#c42b4a</color>
+    <color name="vineyard_accent_dark">#310b13</color>
+    <color name="vineyard_pale">#f7f0f1</color>
+    <color name="vineyard_line">#e3dadd</color>
+    <color name="vineyard_field_border">#cfbec3</color>
 </resources>

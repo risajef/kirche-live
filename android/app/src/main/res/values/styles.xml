@@ -1,10 +1,13 @@
 <resources>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#24463B</item>
+        <item name="android:fontFamily">@font/dm_sans</item>
+        <item name="android:colorAccent">@color/vineyard_accent</item>
+        <item name="android:textColorPrimary">@color/vineyard_ink</item>
+        <item name="android:textColorSecondary">@color/vineyard_muted</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:windowBackground">#F5F3EE</item>
-        <item name="android:navigationBarColor">#F5F3EE</item>
+        <item name="android:windowBackground">@color/vineyard_paper</item>
+        <item name="android:statusBarColor">@color/vineyard_paper</item>
+        <item name="android:navigationBarColor">@color/vineyard_paper</item>
     </style>
 </resources>
