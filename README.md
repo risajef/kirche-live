@@ -96,7 +96,7 @@ Sitzungen liegen mit ihren Audioabschnitten, Transkripten, Übersetzungen und er
 
 ## Anbieter wechseln
 
-In der Technikansicht kannst du mit dem Technikkennwort **Anbieterschlüssel** öffnen und die Schlüssel für OpenAI, Azure Speech und Azure Translator speichern. Für Azure Speech kannst du die Ressourcenadresse und für Azure Translator die Region eintragen. Bei einer globalen Translator-Ressource bleibt das Regionsfeld leer. Die gespeicherten Werte liegen serverseitig in `.env.provider-credentials.json`, haben Vorrang vor den entsprechenden Werten aus `.env` und gelten für neue Übertragungen ohne Neustart.
+Öffne in der Technikansicht **Anbieterschlüssel**. Für **OpenAI** genügt ein API-Schlüssel. Für **Azure** brauchst du den Speech-Endpunkt, den dazugehörigen Speech-Schlüssel und den Translator-Schlüssel. Für einen regionalen Translator trägst du die Region unter **Erweiterte Einstellungen** ein. Dort kannst du auch die Anbieterauswahl aus `.env` beibehalten. Die gespeicherten Werte liegen serverseitig in `.env.provider-credentials.json`, haben Vorrang vor den entsprechenden Werten aus `.env` und gelten für neue Übertragungen ohne Neustart.
 
 | Stufe | Konfiguration | Optionen |
 | --- | --- | --- |

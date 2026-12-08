@@ -3,10 +3,12 @@ import { createReadStream, createWriteStream, openAsBlob } from 'node:fs';
 import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { openaiTranscriber } from './providers.js';
 import { sessionTitle } from './session-title.js';
 import { analysisWindowBytes, bytesPerSecond, maximumChunkBytes, maximumRecordingBytes, wavHeader } from './public/meeting-audio.js';
 
 const maximumBytes = 64 * 1024 * 1024;
+const openaiFileLimit = 24_000_000;
 const audioTypes = new Map([
   ['audio/wav', 'wav'], ['audio/mpeg', 'mp3'], ['audio/flac', 'flac'], ['audio/ogg', 'ogg'],
 ]);
@@ -63,8 +65,22 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
     }
   }
 
-  async function transcribe(audio, type, diarization) {
+  async function transcribe(audio, type, diarization, useOpenAI) {
     const env = environment();
+    if (useOpenAI) {
+      const key = env.OPENAI_STT_API_KEY || env.OPENAI_API_KEY || env.MT_LLM_API_KEY;
+      if (!key) throw new MeetingError(503, 'Hinterlege einen OpenAI API-Schlüssel in den Anbietereinstellungen.');
+      if (audio.size > openaiFileLimit) throw new MeetingError(413, 'Importiere diese Aufnahme erneut, um sie in Abschnitten zu transkribieren.');
+      try {
+        const text = await openaiTranscriber(key, fetcher).run({
+          audio, type, filename: 'sitzung.' + audioTypes.get(type),
+          signal: AbortSignal.timeout(120_000), timeout: 120_000,
+        });
+        return text ? [{ text, speaker: 'Unbekannt', start: 0 }] : [];
+      } catch {
+        throw new MeetingError(502, 'OpenAI konnte das Audio nicht transkribieren. Prüfe den API-Schlüssel und das Audioformat.');
+      }
+    }
     if (!env.AZURE_SPEECH_ENDPOINT || !env.AZURE_SPEECH_KEY) {
       throw new MeetingError(503, 'Hinterlege unter Anbieterschlüssel die Azure-Speech-Ressourcenadresse und ihren Schlüssel.');
     }
@@ -113,20 +129,23 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
 
   async function analyze(meeting) {
     const file = audioPath(meeting);
+    const useOpenAI = environment().PROVIDER_PRESET === 'openai';
     if (!meeting.incremental) {
-      meeting.turns = await transcribe(await openAsBlob(file, { type: meeting.type }), meeting.type, true);
+      meeting.turns = await transcribe(await openAsBlob(file, { type: meeting.type }), meeting.type, true, useOpenAI);
     } else {
       const bytes = (await stat(file)).size - 44;
       if (bytes <= 0) throw new MeetingError(409, 'Diese Sitzung enthält noch kein Audio.');
       const turns = [];
-      for (let start = 0; start < bytes; start += analysisWindowBytes) {
-        const window = start / analysisWindowBytes + 1;
-        const size = Math.min(analysisWindowBytes, bytes - start);
-        const target = join(directory(meeting.id), 'analysis-' + start + '-' + size + '.json');
-        const part = await cachedTurns(target, async () => transcribe(await audioWindow(file, start, size), 'audio/wav', true));
+      const windowBytes = useOpenAI ? 10 * 60 * bytesPerSecond : analysisWindowBytes;
+      const prefix = useOpenAI ? 'analysis-openai-' : 'analysis-';
+      for (let start = 0; start < bytes; start += windowBytes) {
+        const window = start / windowBytes + 1;
+        const size = Math.min(windowBytes, bytes - start);
+        const target = join(directory(meeting.id), prefix + start + '-' + size + '.json');
+        const part = await cachedTurns(target, async () => transcribe(await audioWindow(file, start, size), 'audio/wav', true, useOpenAI));
         turns.push(...part.map(turn => ({
           ...turn, start: turn.start + start / bytesPerSecond * 1000,
-          speaker: bytes > analysisWindowBytes ? `Teil ${window} · ${turn.speaker}` : turn.speaker,
+          speaker: bytes > windowBytes ? `Teil ${window} · ${turn.speaker}` : turn.speaker,
         })));
       }
       meeting.turns = turns;
@@ -180,7 +199,7 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
     const target = join(directory(meeting.id), 'preview-' + start + '.json');
     return cachedTurns(target, async () => {
       const audio = await audioWindow(file, start, length);
-      return (await transcribe(audio, 'audio/wav', false)).map(turn => ({
+      return (await transcribe(audio, 'audio/wav', false, meeting.liveProvider === 'openai')).map(turn => ({
         text: turn.text, speaker: 'Live', start: turn.start + start / bytesPerSecond * 1000,
       }));
     });
@@ -232,6 +251,11 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
     const method = request.method;
     const url = new URL(request.url, 'http://localhost');
     const length = Number(request.headers['content-length']);
+    if (path === '/api/meetings/preferences' && method === 'GET') {
+      const openai = environment().PROVIDER_PRESET === 'openai';
+      const name = openai ? 'OpenAI' : 'Azure Speech';
+      return meetingJson(response, { liveProvider: name, precisionProvider: name, diarization: !openai });
+    }
     if (path === '/api/meetings' && method === 'GET') {
       await mkdir(root, { recursive: true, mode: 0o700 });
       const ids = (await readdir(root)).filter(id => /^[a-f0-9-]{36}$/.test(id));
@@ -247,6 +271,7 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
       const created = Date.now();
       const title = sessionTitle('Sitzung', url.searchParams.get('title'), created);
       const meeting = { id: randomUUID(), title, mode, type: 'audio/wav', created,
+        liveProvider: environment().PROVIDER_PRESET === 'openai' ? 'openai' : 'azure',
         incremental: true, analyzed: false, turns: [], notes: '', audioBytes: 0 };
       await mkdir(directory(meeting.id), { recursive: true, mode: 0o700 });
       await writeFile(audioPath(meeting), wavHeader(0), { mode: 0o600 });

@@ -68,6 +68,29 @@ final class OnlineServices {
     }
 
     byte[] narrate(BackendSettings.Narration config, String text, String language) throws IOException {
+        if (!config.azureEndpoint().isEmpty()) {
+            String locale = switch (language) {
+                case "en" -> "en-GB";
+                case "fr" -> "fr-FR";
+                case "uk" -> "uk-UA";
+                case "es" -> "es-ES";
+                case "ar" -> "ar-SA";
+                case "pl" -> "pl-PL";
+                default -> "de-DE";
+            };
+            String escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+            String body = "<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\""
+                    + locale + "\"><voice name=\"" + config.voice() + "\"><lang xml:lang=\"" + locale + "\">"
+                    + escaped + "</lang></voice></speak>";
+            Request request = new Request.Builder().url(config.azureEndpoint() + "/tts/cognitiveservices/v1")
+                    .header("Ocp-Apim-Subscription-Key", config.key()).header("User-Agent", "Kirche Live")
+                    .header("X-Microsoft-OutputFormat", "riff-24khz-16bit-mono-pcm")
+                    .post(RequestBody.create(body, MediaType.get("application/ssml+xml"))).build();
+            try (Response response = client.newCall(request).execute()) {
+                if (!response.isSuccessful() || response.body() == null) throw new IOException("Azure Speech HTTP " + response.code());
+                return response.body().bytes();
+            }
+        }
         return OpenAINarration.speak(client, HttpUrl.get("https://api.openai.com/v1/realtime"), config, text, language);
     }
 
@@ -145,7 +168,7 @@ final class OnlineServices {
 
     Call transcribeMai(BackendSettings.Speech config, byte[] wav, BiConsumer<String, String> result) {
         HttpUrl endpoint = maiEndpoint != null ? maiEndpoint : HttpUrl.get(
-                "https://" + config.resource() + ".cognitiveservices.azure.com/speechtotext/transcriptions:transcribe");
+                BackendSettings.azureEndpoint(config.resource()) + "/speechtotext/transcriptions:transcribe");
         HttpUrl url = endpoint.newBuilder().addQueryParameter("api-version", "2025-10-15").build();
         String locale = config.locale().isEmpty() ? "" : ",\"locales\":[" + JSONObject.quote(config.locale()) + "]";
         String definition = "{\"enhancedMode\":{\"enabled\":true,\"model\":" + JSONObject.quote(config.model()) + "}" + locale + "}";
@@ -174,7 +197,7 @@ final class OnlineServices {
     JSONArray meetingTranscription(String resource, String key, File audio, String type, boolean diarization)
             throws IOException, JSONException {
         HttpUrl endpoint = maiEndpoint != null ? maiEndpoint : HttpUrl.get(
-                "https://" + resource + ".cognitiveservices.azure.com/speechtotext/transcriptions:transcribe");
+                BackendSettings.azureEndpoint(resource) + "/speechtotext/transcriptions:transcribe");
         String definition = "{\"enhancedMode\":{\"enabled\":true,\"model\":\"MAI-Transcribe-2.5\","
                 + "\"modelOptions\":{\"timestamps\":\"segment\"}},\"diarization\":{\"enabled\":" + diarization + "}}";
         RequestBody body = new MultipartBody.Builder().setType(MultipartBody.FORM)

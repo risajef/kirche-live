@@ -22,7 +22,7 @@ MAI und kompatible Transkriptionsanbieter verarbeiten in der App WAV-Abschnitte 
 ## Als Gastgeber starten
 
 1. Lade `kirche-live-android.apk` unter **Assets** auf der Seite [GitHub Releases](https://github.com/risajef/kirche-live/releases/latest) herunter und installiere sie. Die Release-APK ist für Android 8 oder neuer gebaut und verwendet den dauerhaften Release-Schlüssel. Beim Start zeigt die App neuere stabile Versionen an. Mit **Herunterladen** öffnest du die APK auf GitHub. Danach bestätigt und installiert Android die Aktualisierung.
-2. Wähle in den Cloud-Einstellungen OpenAI und speichere den API-Schlüssel. Separate Anbieter kannst du unter **Individuell** und **Erweiterte Einstellungen** hinterlegen.
+2. Wähle in den Cloud-Einstellungen **OpenAI** mit einem API-Schlüssel oder **Azure** mit Speech-Endpunkt, Speech-Schlüssel und Translator-Schlüssel. Die Translator-Region und individuelle Anbieter findest du unter **Erweiterte Einstellungen**.
 3. Verbinde alle Geräte mit demselben WLAN. Das Gastgeber-Handy benötigt Internetzugang für die APIs. Das WLAN muss IPv4 und direkte Verbindungen zwischen Geräten zulassen.
 4. Wähle bis zu drei Zielsprachen und tippe auf **Raum starten**. Erlaube den Mikrofonzugriff und lass die App geöffnet. Sie hält das Display wach und beendet den Raum, wenn du sie verlässt.
 5. Gäste scannen den QR-Code, schliessen Kopfhörer an und tippen nach der Sprachwahl auf **Vorlesen einschalten**. Bei OpenAI erzeugt das Gastgeber-Handy die KI-Stimme bei Bedarf. Im individuellen Profil verwendet das Gästehandy eine verfügbare lokale Stimme. Deutsch ist als Transkript verfügbar. Spanisch, Arabisch und Polnisch stehen zusätzlich zur Wahl.

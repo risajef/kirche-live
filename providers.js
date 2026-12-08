@@ -91,18 +91,18 @@ function required(env, name) {
   return env[name];
 }
 
-async function postResponse(fetcher, url, headers, body, signal) {
+async function postResponse(fetcher, url, headers, body, signal, timeout = 12_000) {
   const response = await fetcher(url, {
     method: 'POST', headers, body,
-    signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
     redirect: 'error',
   });
   if (!response.ok) throw new ProviderHttpError(response);
   return response;
 }
 
-async function post(fetcher, url, headers, body, signal) {
-  return (await postResponse(fetcher, url, headers, body, signal)).json();
+async function post(fetcher, url, headers, body, signal, timeout) {
+  return (await postResponse(fetcher, url, headers, body, signal, timeout)).json();
 }
 
 function azureSynthesis(env, fetcher) {
@@ -123,16 +123,23 @@ function azureSynthesis(env, fetcher) {
 function multipartTranscription(fetcher, { endpoint, key, model, name = model, authHeader, language, languageField = 'language' }) {
   return {
     name,
-    async run({ audio, source, signal }) {
+    async run({ audio, source, signal, type = 'audio/wav', filename = 'clip.wav', timeout }) {
       const form = new FormData();
-      form.set('file', new Blob([audio], { type: 'audio/wav' }), 'clip.wav');
+      form.set('file', new Blob([audio], { type }), filename);
       form.set('model', model);
-      if (language !== 'auto') form.set(languageField, language || source.split('-')[0]);
-      const result = await post(fetcher, `${endpoint}/audio/transcriptions`, compatibleAuth(key, authHeader), form, signal);
+      if (language !== 'auto' && (language || source)) form.set(languageField, language || source.split('-')[0]);
+      const result = await post(fetcher, `${endpoint}/audio/transcriptions`, compatibleAuth(key, authHeader), form, signal, timeout);
       if (typeof result.text !== 'string') throw new Error('Unerwartete Antwort der Transkription.');
       return result.text.trim();
     },
   };
+}
+
+export function openaiTranscriber(key, fetcher = fetch) {
+  return multipartTranscription(fetcher, {
+    endpoint: openAIEndpoint, key, model: 'gpt-transcribe',
+    name: 'OpenAI GPT-Transcribe', languageField: 'languages[]',
+  });
 }
 
 // Adapters take one independent WAV clip or one confirmed transcript per call.
@@ -186,13 +193,7 @@ export function createProviders(env, fetcher = fetch) {
       model: 'whisper-large-v3-turbo',
       name: 'Groq Whisper Large v3 Turbo',
     }),
-    openai: () => multipartTranscription(fetcher, {
-      endpoint: openAIEndpoint,
-      key: openAIKey || required(env, 'OPENAI_STT_API_KEY'),
-      model: 'gpt-transcribe',
-      name: 'OpenAI GPT-Transcribe',
-      languageField: 'languages[]',
-    }),
+    openai: () => openaiTranscriber(openAIKey || required(env, 'OPENAI_STT_API_KEY'), fetcher),
     'openai-compatible': () => multipartTranscription(fetcher, {
       endpoint: required(env, 'STT_BASE_URL').replace(/\/$/, ''),
       model: required(env, 'STT_MODEL'),
@@ -279,13 +280,14 @@ export function createProviders(env, fetcher = fetch) {
     }
     : undefined;
   const synthesize = env.AZURE_SPEECH_ENDPOINT && env.AZURE_SPEECH_KEY ? azureSynthesis(env, fetcher) : undefined;
-  const speechKey = env.OPENAI_API_KEY || (llmEndpoint === openAIEndpoint ? env.MT_LLM_API_KEY : undefined) || env.OPENAI_STT_API_KEY;
+  const speechKey = env.PROVIDER_PRESET === 'azure' ? undefined :
+    env.OPENAI_API_KEY || (llmEndpoint === openAIEndpoint ? env.MT_LLM_API_KEY : undefined) || env.OPENAI_STT_API_KEY;
   const guestSpeech = speechKey || synthesize ? async params => {
     if (speechKey) {
       try {
         return { audio: await openaiSpeech(speechKey, params), type: 'audio/wav' };
       } catch (error) {
-        if (!synthesize || params.signal.aborted) throw error;
+        if (!synthesize || env.PROVIDER_PRESET === 'openai' || params.signal.aborted) throw error;
         console.error('OpenAI-Sprachausgabe fehlgeschlagen:', error.name);
       }
     }

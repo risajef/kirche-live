@@ -236,7 +236,8 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
       needsProviderSetup: !providers, sessionArchive: Boolean(sessions), canUpdate: Boolean(update), version,
       sttName: providers?.sttName, sttOptions: options(providers?.speechOptions),
       mtName: providers?.mtName, mtOptions: options(providers?.translationOptions),
-      canCompare: Boolean(providers?.compare), canSynthesize: Boolean(providers?.synthesize),
+      canCompare: Boolean(providers?.compare), canSynthesize: Boolean(
+        effectiveEnv.PROVIDER_PRESET === 'openai' ? providers?.guestSpeech : providers?.synthesize),
     };
   }
 
@@ -449,7 +450,9 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
 
     if (method === 'POST' && path === '/api/speech') {
       auth(request);
-      if (!providers?.synthesize) throw new HttpError(503, 'Die Sprachausgabe des Servers ist nicht konfiguriert.');
+      const speak = effectiveEnv.PROVIDER_PRESET === 'openai' ? providers?.guestSpeech :
+        providers?.synthesize && (async params => ({ audio: await providers.synthesize(params), type: 'audio/mpeg' }));
+      if (!speak) throw new HttpError(503, 'Die Sprachausgabe des Servers ist nicht konfiguriert.');
       let input;
       try {
         input = JSON.parse(await readBody(request, 64_000));
@@ -463,17 +466,17 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
       }
       const controller = new AbortController();
       response.once('close', () => controller.abort());
-      let audio;
+      let result;
       try {
-        audio = await providers.synthesize({ text, locale: languages[language][1], signal: controller.signal });
+        result = await speak({ text, locale: languages[language][1], signal: controller.signal });
       } catch (error) {
         if (response.destroyed) return;
         console.error('Sprachausgabe fehlgeschlagen:', error.status || error.name);
         throw new HttpError(502, 'Sprachausgabe vorübergehend nicht verfügbar.');
       }
       if (!response.destroyed) {
-        response.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': audio.length });
-        response.end(audio);
+        response.writeHead(200, { 'Content-Type': result.type, 'Content-Length': result.audio.length });
+        response.end(result.audio);
       }
       return;
     }

@@ -115,20 +115,30 @@
       <details class="card monitor credentials" id="provider-credentials" hidden>
         <summary>Anbieterschlüssel</summary>
         <form id="credentials-form" autocomplete="off" hidden>
-          <p>Leere Schlüsselfelder behalten den hinterlegten Schlüssel.</p>
           <fieldset id="credentials-fields">
-            <label for="openai-key">OpenAI API-Schlüssel</label>
-            <input id="openai-key" type="password" autocomplete="new-password" maxlength="1024">
-
-            <label for="azure-speech-endpoint">Azure Speech Ressourcenadresse</label>
-            <input id="azure-speech-endpoint" type="url" spellcheck="false" maxlength="1024" placeholder="https://deine-ressource.cognitiveservices.azure.com">
-            <label for="azure-speech-key">Azure Speech Schlüssel</label>
-            <input id="azure-speech-key" type="password" autocomplete="new-password" maxlength="1024">
-
-            <label for="azure-translator-key">Azure Translator Schlüssel</label>
-            <input id="azure-translator-key" type="password" autocomplete="new-password" maxlength="1024">
-            <label for="azure-translator-region">Azure Translator Region</label>
-            <input id="azure-translator-region" type="text" spellcheck="false" maxlength="32" placeholder="Leer bei Global">
+            <label for="provider-preset">Anbieter</label>
+            <select id="provider-preset">
+              <option value="openai">OpenAI</option>
+              <option value="azure">Azure</option>
+            </select>
+            <div id="openai-credentials">
+              <label for="openai-key">OpenAI API-Schlüssel</label>
+              <input id="openai-key" type="password" autocomplete="new-password" maxlength="1024">
+            </div>
+            <div id="azure-credentials" hidden>
+              <label for="azure-speech-endpoint">Azure-Speech-Endpunkt</label>
+              <input id="azure-speech-endpoint" type="url" spellcheck="false" maxlength="1024" placeholder="https://deine-ressource.cognitiveservices.azure.com">
+              <label for="azure-speech-key">Azure-Speech-Schlüssel</label>
+              <input id="azure-speech-key" type="password" autocomplete="new-password" maxlength="1024">
+              <label for="azure-translator-key">Azure-Translator-Schlüssel</label>
+              <input id="azure-translator-key" type="password" autocomplete="new-password" maxlength="1024">
+            </div>
+            <details id="advanced-credentials" class="nested">
+              <summary>Erweiterte Einstellungen</summary>
+              <label><input type="checkbox" id="custom-provider-settings"> Anbieter aus .env verwenden</label>
+              <label for="azure-translator-region">Azure Translator Region</label>
+              <input id="azure-translator-region" type="text" spellcheck="false" maxlength="32" placeholder="Automatisch oder leer bei Global">
+            </details>
             <div class="actions">
               <button type="submit">Schlüssel speichern</button>
             </div>

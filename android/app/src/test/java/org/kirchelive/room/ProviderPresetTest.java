@@ -25,6 +25,24 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class ProviderPresetTest {
+    @Test public void azureUsesIndependentSpeechAndTranslatorKeys() throws Exception {
+        var settings = new JSONObject().put("profile", "azure")
+                .put("azureResource", "https://northeurope.api.cognitive.microsoft.com/")
+                .put("azureSpeechKey", "speech-test").put("azureTranslatorKey", "translator-test")
+                .put("openaiKey", "openai-test").put("speech", "suisse").put("translator", "deepl");
+        var selection = BackendSettings.selection(settings);
+        assertEquals("", BackendSettings.validate(selection));
+        assertEquals(BackendSettings.SpeechProvider.AZURE, selection.speech().provider());
+        assertEquals("MAI-Transcribe-2.5", selection.speech().model());
+        assertEquals("speech-test", selection.speech().key());
+        assertEquals("speech-test", selection.narration().key());
+        assertEquals("https://northeurope.api.cognitive.microsoft.com", selection.narration().azureEndpoint());
+        assertEquals(BackendSettings.TranslatorProvider.AZURE, selection.translator().provider());
+        assertEquals("translator-test", selection.translator().key());
+        assertFalse(BackendSettings.openaiMeeting(settings, false));
+        assertEquals("openai-test", BackendSettings.openaiKey(settings));
+    }
+
     @Test public void openaiUsesOneKeyAndWorkingDefaults() throws Exception {
         assertEquals(BackendSettings.Profile.OPENAI, BackendSettings.profile(new JSONObject()));
         var settings = new JSONObject().put("profile", "openai").put("openaiKey", "test-key");

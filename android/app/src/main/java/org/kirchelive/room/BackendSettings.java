@@ -36,7 +36,7 @@ final class BackendSettings {
     static final String OPENAI_NARRATION = "gpt-realtime-2.1-mini";
     static final String OPENAI_VOICE = "marin";
 
-    enum Profile { OPENAI, CUSTOM }
+    enum Profile { OPENAI, AZURE, CUSTOM }
     enum SpeechProvider { SUISSE, AZURE, COMPATIBLE, OPENAI }
     enum TranslatorProvider { AZURE, DEEPL, LLM }
 
@@ -62,7 +62,9 @@ final class BackendSettings {
         }
     }
 
-    record Narration(String key, String model, String voice) {}
+    record Narration(String key, String model, String voice, String azureEndpoint) {
+        Narration(String key, String model, String voice) { this(key, model, voice, ""); }
+    }
     record Selection(Speech speech, Translator translator, Narration narration) {
         Selection(Speech speech, Translator translator) { this(speech, translator, null); }
     }
@@ -74,6 +76,7 @@ final class BackendSettings {
     static Profile profile(JSONObject data) {
         return switch (data.optString("profile")) {
             case "openai" -> Profile.OPENAI;
+            case "azure" -> Profile.AZURE;
             case "custom" -> Profile.CUSTOM;
             default -> data.length() == 0 ? Profile.OPENAI : Profile.CUSTOM;
         };
@@ -121,10 +124,13 @@ final class BackendSettings {
                     new Narration(speech.key(), value(data, "openaiNarration", OPENAI_NARRATION),
                             value(data, "openaiVoice", OPENAI_VOICE)));
         }
+        if (profile(data) == Profile.AZURE) {
+            Speech speech = azureSpeech(data);
+            return new Selection(speech, translator(data, TranslatorProvider.AZURE),
+                    new Narration(speech.key(), "", "en-US-EmmaMultilingualNeural", azureEndpoint(speech.resource())));
+        }
         Speech speech = switch (data.optString("speech")) {
-            case "azure" -> new Speech(SpeechProvider.AZURE, data.optString("azureSpeechKey"),
-                    data.optString("azureModel", "MAI-Transcribe-2.5"), data.optString("azureResource"),
-                    data.optString("azureLocale", "de"), null);
+            case "azure" -> azureSpeech(data);
             case "compatible" -> {
                 Endpoint endpoint = endpoint(data, "compatibleStt");
                 yield new Speech(SpeechProvider.COMPATIBLE, endpoint.key(), endpoint.model(), "",
@@ -138,6 +144,21 @@ final class BackendSettings {
             default -> TranslatorProvider.AZURE;
         };
         return new Selection(speech, translator(data, provider));
+    }
+
+    private static Speech azureSpeech(JSONObject data) {
+        return new Speech(SpeechProvider.AZURE, data.optString("azureSpeechKey"),
+                data.optString("azureModel", "MAI-Transcribe-2.5"), data.optString("azureResource"),
+                data.optString("azureLocale", "de"), null);
+    }
+
+    static String azureEndpoint(String raw) {
+        String value = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if (value.matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")) {
+            return "https://" + value + ".cognitiveservices.azure.com";
+        }
+        return value.matches("https://(?:[a-z0-9][a-z0-9-]*\\.cognitiveservices\\.azure\\.com|[a-z0-9]+\\.api\\.cognitive\\.microsoft\\.com)/?")
+                ? value.replaceFirst("/$", "") : "";
     }
 
     static Translator translator(JSONObject data, TranslatorProvider provider) {
@@ -165,8 +186,8 @@ final class BackendSettings {
     static String validate(Selection configuration) {
         Speech speech = configuration.speech();
         if (!validKey(speech.key())) return "Trage den Schlüssel für die Spracherkennung ein.";
-        if (speech.provider() == SpeechProvider.AZURE && !speech.resource().matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")) {
-            return "Trage den Azure-Speech-Ressourcennamen ein. Beispiel: kirche-speech.";
+        if (speech.provider() == SpeechProvider.AZURE && azureEndpoint(speech.resource()).isEmpty()) {
+            return "Trage einen gültigen Azure-Speech-Endpunkt ein.";
         }
         if (speech.provider() == SpeechProvider.COMPATIBLE || speech.provider() == SpeechProvider.OPENAI) {
             String issue = validateEndpoint(speech.endpoint(), "Spracherkennung");

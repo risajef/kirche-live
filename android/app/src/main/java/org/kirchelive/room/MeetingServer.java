@@ -408,7 +408,7 @@ final class MeetingServer extends NanoHTTPD {
         boolean override = BackendSettings.profile(config) == BackendSettings.Profile.OPENAI;
         String resource = override ? config.optString("openaiDiarizationResource", config.optString("azureResource")) : config.optString("azureResource");
         String key = override ? config.optString("openaiDiarizationKey", config.optString("azureSpeechKey")) : config.optString("azureSpeechKey");
-        if (!resource.matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?") || !key.matches("[!-~]{1,512}")) {
+        if (BackendSettings.azureEndpoint(resource).isEmpty() || !BackendSettings.validKey(key)) {
             throw new Issue(Response.Status.SERVICE_UNAVAILABLE, "Hinterlege die Speech-Ressource und den Schlüssel in den Cloud-Einstellungen.");
         }
         try {

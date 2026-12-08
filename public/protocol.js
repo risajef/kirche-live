@@ -83,13 +83,13 @@ async function archive(activeId) {
 
 async function unlock(password) {
   authorization = password;
-  if (localToken) {
-    meetingProvider = await api('/preferences');
-    byId('provider-info').textContent = `Privates Protokoll auf diesem Gerät. Für Live-Text wird Audio während der Aufnahme an ${meetingProvider.liveProvider} gesendet. Präzise verarbeitet ${meetingProvider.precisionProvider} erst auf Anfrage.`;
-    if (!meetingProvider.diarization) {
-      byId('provider-info').textContent += ' Für die automatische Sprecherzuordnung kann Azure in den erweiterten Einstellungen gewählt werden.';
-      byId('analyze').textContent = 'Transkript erstellen';
-    }
+  meetingProvider = await api('/preferences');
+  byId('provider-info').textContent = `Privates Protokoll auf diesem Gerät. Für Live-Text wird Audio während der Aufnahme an ${meetingProvider.liveProvider} gesendet. Präzise verarbeitet ${meetingProvider.precisionProvider} erst auf Anfrage.`;
+  if (!meetingProvider.diarization) {
+    byId('provider-info').textContent += localToken
+      ? ' Für die automatische Sprecherzuordnung kann Azure in den erweiterten Einstellungen gewählt werden.'
+      : ' Für die automatische Sprecherzuordnung wähle Azure in den Anbietereinstellungen.';
+    byId('analyze').textContent = 'Transkript erstellen';
   }
   await archive();
   byId('login').hidden = true;

@@ -63,10 +63,22 @@ test('operators can save provider credentials without exposing secrets and use t
   const restarted = await serve(t, buildServer(env, undefined, file));
   const status = await (await restarted(path, { headers })).json();
   assert.deepEqual(status, {
+    preset: 'custom',
     openaiConfigured: true, speechKeyConfigured: true, translatorKeyConfigured: true,
     speechEndpoint: stored.speechEndpoint, translatorRegion: '',
   });
   assert.equal((await start(restarted, env.OPERATOR_PASSWORD)).status, 201);
+  const openai = await (await save({ preset: 'openai' })).json();
+  assert.equal(openai.config.sttOptions[0].id, 'openai');
+  assert.equal(openai.config.mtOptions[0].id, 'llm');
+  const azure = await (await save({ preset: 'azure', speechEndpoint: 'https://northeurope.api.cognitive.microsoft.com/' })).json();
+  assert.equal(azure.config.sttOptions[0].id, 'azure-mai');
+  assert.equal(azure.config.mtOptions[0].id, 'azure-translator');
+  assert.equal(azure.status.speechEndpoint, 'https://northeurope.api.cognitive.microsoft.com');
+  const savedKeys = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(savedKeys.openaiKey, 'example-openai-secret');
+  assert.equal(savedKeys.speechKey, 'example-speech-secret');
+  assert.equal(savedKeys.translatorKey, 'example-translator-secret');
 });
 
 async function nextEvent(reader) {

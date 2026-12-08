@@ -255,11 +255,32 @@ async function operator() {
     }
     byId('azure-speech-endpoint').value = state.speechEndpoint;
     byId('azure-translator-region').value = state.translatorRegion;
+    byId('custom-provider-settings').checked = state.preset === 'custom' && !config.needsProviderSetup;
+    byId('provider-preset').value = state.preset === 'azure' || (state.preset === 'custom' && state.speechKeyConfigured)
+      ? 'azure' : 'openai';
+    showPresetFields();
   }
+
+  function showPresetFields() {
+    const custom = byId('custom-provider-settings').checked;
+    const azure = byId('provider-preset').value === 'azure';
+    const showBoth = custom && byId('advanced-credentials').open;
+    byId('openai-credentials').hidden = azure && !showBoth;
+    byId('azure-credentials').hidden = !azure && !showBoth;
+    byId('azure-speech-endpoint').disabled = byId('azure-credentials').hidden;
+  }
+
+  byId('provider-preset').onchange = () => {
+    byId('custom-provider-settings').checked = false;
+    showPresetFields();
+  };
+  byId('custom-provider-settings').onchange = showPresetFields;
+  byId('advanced-credentials').ontoggle = showPresetFields;
 
   credentialsPanel.ontoggle = async () => {
     if (!credentialsPanel.open) {
       credentialsForm.reset();
+      byId('advanced-credentials').open = false;
       credentialsForm.hidden = true;
       notice('credentials-message', '');
       return;
@@ -285,20 +306,24 @@ async function operator() {
     try {
       const speechEndpoint = byId('azure-speech-endpoint').value.trim();
       const translatorRegion = byId('azure-translator-region').value.trim();
-      const body = {
-        openaiKey: byId('openai-key').value,
-        speechKey: byId('azure-speech-key').value,
-        translatorKey: byId('azure-translator-key').value,
-      };
-      if (speechEndpoint && speechEndpoint !== credentialState.speechEndpoint) body.speechEndpoint = speechEndpoint;
+      const preset = byId('custom-provider-settings').checked ? 'custom' : byId('provider-preset').value;
+      const body = { preset };
+      if (preset !== 'azure') body.openaiKey = byId('openai-key').value;
+      if (preset !== 'openai') {
+        body.speechKey = byId('azure-speech-key').value;
+        body.translatorKey = byId('azure-translator-key').value;
+        if (speechEndpoint && speechEndpoint !== credentialState.speechEndpoint) body.speechEndpoint = speechEndpoint;
+      }
       if (translatorRegion !== credentialState.translatorRegion) body.translatorRegion = translatorRegion;
       const result = await api('/api/provider-credentials', {
         method: 'POST',
         headers: { Authorization: authorization, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      showCredentialStatus(result.status);
       Object.assign(config, result.config);
+      showCredentialStatus(result.status);
+      speechProvider.selectedIndex = -1;
+      translationProvider.selectedIndex = -1;
       refreshProviderControls();
       notice('credentials-message', config.needsProviderSetup
         ? 'Gespeichert. Für die gewählten Anbieter fehlen noch Zugangsdaten.'

@@ -23,12 +23,17 @@ export function credentialUpdates(input) {
         if (value && !/^[!-~]+$/.test(value)) throw new Error('Schlüssel dürfen keine Leer- oder Steuerzeichen enthalten.');
         if (value) updates[name] = value;
         break;
-      case 'speechEndpoint':
-        if (!/^https:\/\/[a-z0-9][a-z0-9-]*\.cognitiveservices\.azure\.com\/?$/i.test(value)) {
-          throw new Error('Für Azure Speech wird eine HTTPS-Ressourcenadresse unter cognitiveservices.azure.com benötigt.');
-        }
-        updates[name] = value.replace(/\/$/, '');
+      case 'preset':
+        if (!['openai', 'azure', 'custom'].includes(value)) throw new Error('Wähle Azure oder OpenAI.');
+        updates[name] = value;
         break;
+      case 'speechEndpoint': {
+        if (!/^https:\/\/(?:[a-z0-9][a-z0-9-]*\.cognitiveservices\.azure\.com|[a-z0-9]+\.api\.cognitive\.microsoft\.com)\/?$/i.test(value)) {
+          throw new Error('Gib einen gültigen Azure-Speech-HTTPS-Endpunkt ein.');
+        }
+        updates[name] = new URL(value).origin;
+        break;
+      }
       case 'translatorRegion':
         if (value && !/^[a-z][a-z0-9]{1,31}$/.test(value)) throw new Error('Gib die Azure-Region als Code ein, zum Beispiel westeurope.');
         updates[name] = value;
@@ -42,6 +47,7 @@ export function credentialUpdates(input) {
 
 export function providerEnvironment(base, credentials) {
   const env = { ...base };
+  env.PROVIDER_PRESET = credentials.preset || 'custom';
   if (credentials.openaiKey) {
     env.OPENAI_API_KEY = credentials.openaiKey;
     env.OPENAI_STT_API_KEY = credentials.openaiKey;
@@ -54,6 +60,18 @@ export function providerEnvironment(base, credentials) {
   if (credentials.speechKey) env.AZURE_SPEECH_KEY = credentials.speechKey;
   if (credentials.translatorKey) env.AZURE_TRANSLATOR_KEY = credentials.translatorKey;
   if (credentials.translatorRegion !== undefined) env.AZURE_TRANSLATOR_REGION = credentials.translatorRegion;
+  if (env.PROVIDER_PRESET === 'openai') {
+    env.STT_PROVIDER = 'openai';
+    env.MT_PROVIDER = 'llm';
+    env.MT_LLM_BASE_URL = 'https://api.openai.com/v1';
+    delete env.MT_LLM_AUTH_HEADER;
+    env.MT_LLM_MODEL = (usesOpenAI(base) && base.MT_LLM_MODEL) || 'gpt-6-luna';
+    env.MT_LLM_API_KEY = credentials.openaiKey || base.OPENAI_API_KEY || base.OPENAI_STT_API_KEY ||
+      (usesOpenAI(base) ? base.MT_LLM_API_KEY : undefined);
+  } else if (env.PROVIDER_PRESET === 'azure') {
+    env.STT_PROVIDER = 'azure-mai';
+    env.MT_PROVIDER = 'azure-translator';
+  }
   return env;
 }
 
@@ -63,6 +81,7 @@ function usesOpenAI(env) {
 
 export function credentialStatus(env) {
   return {
+    preset: env.PROVIDER_PRESET || 'custom',
     openaiConfigured: Boolean(env.OPENAI_STT_API_KEY || env.OPENAI_API_KEY || (usesOpenAI(env) && env.MT_LLM_API_KEY)),
     speechKeyConfigured: Boolean(env.AZURE_SPEECH_KEY),
     translatorKeyConfigured: Boolean(env.AZURE_TRANSLATOR_KEY),
