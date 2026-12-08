@@ -13,9 +13,9 @@ Lade unter **Assets** auf der Seite [GitHub Releases](https://github.com/risajef
 - **Windows:** Entpacke die ZIP-Datei und starte `kirche-live.exe` per Doppelklick oder mit `.\kirche-live.exe` in PowerShell. Die Anwendung ist unsigniert.
 - **Linux:** Entpacke das Paket mit `tar -xzf kirche-live-linux-x64.tar.gz`. Starte die App mit `./kirche-live`. Der Build ist für glibc-basierte Distributionen vorgesehen.
 
-Öffne [die Technikansicht](http://localhost:3000) im Browser. Lass das Fenster der Anwendung während der Übertragung offen. Ohne Konfiguration startet die Demo mit Kennwort `demo`.
+Das Serverfenster zeigt dir die Adressen. Öffne [die Technikansicht](http://localhost:3000/) oder [das private Sitzungsprotokoll](http://localhost:3000/protocol) im Browser. Lass das Serverfenster geöffnet. Ohne Konfiguration startet die Demo mit Kennwort `demo`. Eine Kurzanleitung liegt im Paket als `START.txt`.
 
-Für den Live-Betrieb kopiere `config.env.example` im selben Ordner wie das Programm zu `.env` und ergänze die Zugangsdaten wie unten beschrieben. Das Programm liest die Datei neben seiner ausführbaren Datei. Standardmäßig ist es nur auf dem Rechner erreichbar, auf dem es läuft. Für die Handys der Gemeinde nutze einen HTTPS-Reverse-Proxy und setze `PUBLIC_URL` auf dessen Adresse.
+Für den Live-Betrieb kopiere `config.env.example` im selben Ordner wie das Programm zu `.env` und ergänze die Zugangsdaten wie unten beschrieben. Das Programm liest die Datei neben seiner ausführbaren Datei. Standardmäßig ist es nur auf dem Rechner erreichbar, auf dem es läuft. Für Gäste im selben WLAN setze `HOST=0.0.0.0` und starte den Server neu. Die angezeigte WLAN-Adresse mit `/listen` ist für die Gäste. Die Technik verwendet weiterhin `localhost`. Wenn du einen HTTPS-Reverse-Proxy betreibst, setze `PUBLIC_URL` auf dessen Adresse.
 
 ### Executables selbst bauen
 
@@ -28,6 +28,16 @@ npm run test:exe
 ```
 
 Das Paket liegt in `dist/`. Bei einer Node-Installation mit separater Lizenzdatei setze `NODE_LICENSE_FILE` auf deren Pfad. GitHub Actions baut und startet beide Dateien automatisch mit jedem Push auf `main`, bei Pull Requests und bei manueller Ausführung.
+
+## Privates Sitzungsprotokoll
+
+1. Öffne **Sitzungsprotokoll** in der Technikansicht auf dem Aufnahmerechner. Auf Android öffnest du die gleichnamige Ansicht in der App. Beide Geräte starten ihren eigenen Server und speichern ihre Sitzungen im eigenen Archiv.
+2. Gib einen Titel ein. Nimm mit dem Mikrofon bis zu 30 Minuten auf oder importiere eine WAV-, MP3-, FLAC- oder Ogg-Opus-Datei bis 64 MB. Die vollständige Aufnahme bleibt im Archiv, auch wenn eine Verarbeitung fehlschlägt.
+3. Hinterlege in der Technikansicht unter **Anbieterschlüssel** die Ressourcenadresse und den Schlüssel für **Azure Speech**. Dafür braucht das Technikkennwort mindestens 16 Zeichen. Für einen reinen Protokollrechner kannst du `APP_MODE=demo` beibehalten und ausschliesslich Azure Speech konfigurieren. Auf Android stehen die Azure-Speech-Daten in den **Cloud-Einstellungen**.
+4. Klicke nach dem Speichern auf **Sprecher zuordnen**. MAI-Transcribe 2.5 verarbeitet das Audio als zusammenhängende Aufnahme. Zeitmarken spielen die betreffende Stelle ab. Sprecher lassen sich einzeln korrigieren oder für alle ihre Beiträge umbenennen. [MAI-Transcribe 2.5 und Diarisierung](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe)
+5. Speichere die Notizen oder exportiere das Protokoll als Text. **Entwurf mit LLM erstellen** sendet auf Wunsch das Transkript an das konfigurierte LLM. Der Entwurf enthält Beschlüsse, Aufgaben und offene Punkte mit Sprüngen zum Originalton. Prüfe ihn und übernimm ihn dann in die Notizen. Ein in der Technikansicht hinterlegter OpenAI-Schlüssel nutzt das vorkonfigurierte Modell. Andere Chat-Endpunkte und Modelle lassen sich in `.env` einstellen.
+
+Das Protokoll ist nur auf dem Gastgebergerät erreichbar. Es verwendet weder den Publikumslink noch die öffentliche Sitzungsablage. Auf dem Computer liegen die Aufnahmen und Protokolle in `.kirche-live/meetings/`. Auf Android liegen sie im privaten App-Speicher. [OpenSpec](openspec/specs/private-meeting-protocol/spec.md)
 
 ## Demo aus dem Quellcode starten
 

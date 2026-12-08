@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -55,6 +56,8 @@ public final class MainActivity extends Activity {
     private TextView backendSummary;
     private Button settings;
     private Button compare;
+    private Button meeting;
+    private MeetingDialog meetingDialog;
     private AlertDialog comparison;
     private Session session;
 
@@ -114,6 +117,10 @@ public final class MainActivity extends Activity {
         compare.setText("Übersetzungen vergleichen");
         compare.setOnClickListener(view -> compareTranslations());
         layout.addView(compare);
+        meeting = new Button(this);
+        meeting.setText("Sitzungsprotokoll");
+        meeting.setOnClickListener(view -> openMeeting());
+        layout.addView(meeting);
         addGap(layout, 16);
         layout.addView(text("Zielsprachen auswählen (bis zu drei)", 17));
         addLanguage(layout, "en", "English", true);
@@ -201,6 +208,21 @@ public final class MainActivity extends Activity {
         return null;
     }
 
+    private void openMeeting() {
+        if (meetingDialog != null || session != null) return;
+        try {
+            meetingDialog = new MeetingDialog(this, backendSettings, online, () -> meetingDialog = null);
+        } catch (IOException error) {
+            status.setText("Der lokale Protokollserver konnte nicht gestartet werden.");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (meetingDialog != null) meetingDialog.onActivityResult(requestCode, resultCode, data);
+    }
+
     private void requestStart() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, PERMISSION_REQUEST);
@@ -212,7 +234,10 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode != PERMISSION_REQUEST) return;
+        if (requestCode != PERMISSION_REQUEST) {
+            if (meetingDialog != null) meetingDialog.onPermissions(requestCode, results);
+            return;
+        }
         if (results.length != 0 && results[0] == PackageManager.PERMISSION_GRANTED) prepare();
         else status.setText("Für die Übersetzung braucht Kirche Live Zugriff auf das Mikrofon.");
     }
@@ -403,6 +428,7 @@ public final class MainActivity extends Activity {
         choices.values().forEach(box -> box.setEnabled(!busy));
         settings.setEnabled(!busy);
         compare.setEnabled(!busy);
+        meeting.setEnabled(!busy);
         if (busy) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -426,6 +452,12 @@ public final class MainActivity extends Activity {
         transcript.setText("");
         status.setText(message);
         setBusy(false);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (meetingDialog != null) meetingDialog.close();
+        super.onDestroy();
     }
 
     @Override

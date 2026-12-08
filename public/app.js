@@ -166,6 +166,8 @@ async function operator() {
       password.value = '';
       form.hidden = true;
       byId('operator-workspace').hidden = false;
+      byId('protocol-link').hidden = !config.sessionArchive ||
+        !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
       if (config.sessionArchive) {
         showSessions(archive.sessions, archive.selected?.id);
         if (archive.selected) attachSession(archive.selected);

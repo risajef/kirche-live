@@ -103,7 +103,7 @@ final class RoomServer extends NanoHTTPD {
         return response;
     }
 
-    private static final class LimitedConnections implements AsyncRunner {
+    static final class LimitedConnections implements AsyncRunner {
         private final Set<ClientHandler> clients = ConcurrentHashMap.newKeySet();
         private final ThreadPoolExecutor pool = new ThreadPoolExecutor(
                 12, 12, 15, TimeUnit.SECONDS, new ArrayBlockingQueue<>(24));

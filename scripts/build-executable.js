@@ -78,6 +78,7 @@ try {
 
   await mkdir(dist, { recursive: true });
   await copyFile(executable, join(dist, name));
+  await copyFile(join(root, 'DESKTOP-START.txt'), join(dist, 'START.txt'));
   await copyFile(join(root, '.env.example'), join(dist, 'config.env.example'));
   await writeFile(join(dist, 'THIRD-PARTY-LICENSES.txt'), notices.join('\n\n'));
   console.log(resolve(dist, name));

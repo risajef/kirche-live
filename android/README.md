@@ -25,6 +25,14 @@ MAI und kompatible Transkriptionsanbieter verarbeiten in der App WAV-Abschnitte 
 4. Wähle bis zu drei Zielsprachen und tippe auf **Raum starten**. Erlaube den Mikrofonzugriff und lass die App geöffnet. Sie hält das Display wach und beendet den Raum, wenn du sie verlässt.
 5. Gäste scannen den QR-Code, schliessen Kopfhörer an und tippen nach der Sprachwahl auf **Vorlesen einschalten**. Fehlt eine lokale Stimme, bleiben die Untertitel sichtbar. Deutsch ist als Transkript verfügbar. Spanisch, Arabisch und Polnisch stehen zusätzlich zur Wahl.
 
+## Privates Sitzungsprotokoll
+
+Öffne **Sitzungsprotokoll** in der App. Das Handy startet dafür einen lokalen Server und zeigt dieselbe Oberfläche wie Windows und Linux. Du kannst bis zu 30 Minuten mit dem Mikrofon aufnehmen oder WAV, MP3, FLAC und Ogg-Opus bis 64 MB importieren.
+
+Speichere in den Cloud-Einstellungen die **Azure-Speech-Ressource** und ihren Schlüssel. Für **Sprecher zuordnen** verwendet das Protokoll MAI-Transcribe 2.5. Die in den Cloud-Einstellungen ausgewählte Spracherkennung gilt für den Live-Raum. Das Protokoll behält Originalaudio, Sprecherzuordnung und Notizen im privaten App-Speicher. Tippe auf eine Zeitmarke, um die betreffende Stelle abzuspielen. Beim Textexport wählst du den Zielordner über die Android-Dateiauswahl.
+
+Für einen optionalen Entwurf hinterlegst du auch die Daten des **OpenAI-kompatiblen LLMs**. Erst beim Anfordern des Entwurfs erhält es das Transkript. Der QR-Code des Live-Raums führt zur Publikumsansicht. [Anforderungen an das Protokoll](../openspec/specs/private-meeting-protocol/spec.md)
+
 ## Übersetzungen vergleichen
 
 1. Hinterlege die Zugangsdaten für **Microsoft Azure Translator** und **OpenAI-kompatibles LLM** in den Cloud-Einstellungen. Speichere danach. Du kannst weiterhin frei auswählen, welcher Dienst im Live-Raum verwendet wird.

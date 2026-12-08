@@ -32,7 +32,7 @@ jobs:
       - name: Verify APK and guest assets
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk
-          unzip -t android/app/build/outputs/apk/debug/app-debug.apk 'assets/guest/*'
+          unzip -t android/app/build/outputs/apk/debug/app-debug.apk 'assets/guest/*' 'assets/meeting/*'
           cp android/app/build/outputs/apk/debug/app-debug.apk kirche-live-android.apk
       - uses: actions/upload-artifact@v4
         with:

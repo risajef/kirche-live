@@ -1,0 +1,40 @@
+KIRCHE LIVE AUF WINDOWS UND LINUX
+
+1. Paket entpacken
+
+   Windows: ZIP-Datei entpacken.
+   Linux:   tar -xzf kirche-live-linux-x64.tar.gz
+
+2. Server starten
+
+   Windows: kirche-live.exe doppelklicken.
+            In PowerShell im entpackten Ordner: .\kirche-live.exe
+   Linux:   ./kirche-live
+
+   Lass das Serverfenster geöffnet. Die Adressen werden beim Start angezeigt.
+   Mit Strg+C beendest du den Server.
+
+3. Im Browser öffnen
+
+   Technik             http://localhost:3000/
+   Privates Protokoll   http://localhost:3000/protocol
+   Demo-Kennwort       demo
+
+4. Für Gäste im selben WLAN
+
+   Kopiere config.env.example als .env neben das Programm. Setze darin
+   HOST=0.0.0.0 sowie ein eigenes OPERATOR_PASSWORD und starte neu.
+   Öffne die Technik weiterhin über localhost. Gäste verwenden die im
+   Serverfenster angezeigte WLAN-Adresse mit /listen oder den QR-Code.
+   Falls die Firewall fragt, erlaube den Zugriff im privaten Netzwerk.
+
+5. Cloud-Anbieter
+
+   Setze APP_MODE=live und ein Technikkennwort mit mindestens 16 Zeichen.
+   Hinterlege die Schlüssel in .env oder in der Technikansicht unter
+   Anbieterschlüssel. Für das Protokoll genügen die Azure-Speech-
+   Ressourcenadresse und ihr Schlüssel. APP_MODE=demo reicht dafür aus.
+   Die Sprecherzuordnung startet
+   auf Knopfdruck, nachdem die Aufnahme lokal gespeichert ist.
+
+Weitere Einstellungen stehen in config.env.example.

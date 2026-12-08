@@ -35,7 +35,7 @@ jobs:
       # tar preserves the executable permission when the Actions artifact is downloaded.
       - name: Archive Linux executable
         if: runner.os == 'Linux'
-        run: tar -czf kirche-live-linux-x64.tar.gz -C dist kirche-live config.env.example THIRD-PARTY-LICENSES.txt
+        run: tar -czf kirche-live-linux-x64.tar.gz -C dist kirche-live START.txt config.env.example THIRD-PARTY-LICENSES.txt
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
@@ -48,6 +48,7 @@ jobs:
           name: kirche-live-windows-x64
           path: |
             dist/kirche-live.exe
+            dist/START.txt
             dist/config.env.example
             dist/THIRD-PARTY-LICENSES.txt
           if-no-files-found: error

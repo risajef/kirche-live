@@ -4,9 +4,11 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -144,6 +146,67 @@ final class OnlineServices {
             }
             return text.toString();
         }, result);
+    }
+
+    JSONArray diarizeMai(String resource, String key, File audio, String type) throws IOException, JSONException {
+        HttpUrl endpoint = maiEndpoint != null ? maiEndpoint : HttpUrl.get(
+                "https://" + resource + ".cognitiveservices.azure.com/speechtotext/transcriptions:transcribe");
+        String definition = "{\"enhancedMode\":{\"enabled\":true,\"model\":\"MAI-Transcribe-2.5\","
+                + "\"modelOptions\":{\"timestamps\":\"segment\"}},\"diarization\":{\"enabled\":true}}";
+        RequestBody body = new MultipartBody.Builder().setType(MultipartBody.FORM)
+                .addFormDataPart("definition", definition)
+                .addFormDataPart("audio", audio.getName(), RequestBody.create(audio, MediaType.get(type)))
+                .build();
+        Request request = new Request.Builder()
+                .url(endpoint.newBuilder().addQueryParameter("api-version", "2025-10-15").build())
+                .header("Ocp-Apim-Subscription-Key", key).post(body).build();
+        var meetingClient = client.newBuilder().callTimeout(5, TimeUnit.MINUTES)
+                .readTimeout(5, TimeUnit.MINUTES).writeTimeout(2, TimeUnit.MINUTES).build();
+        try (Response response = meetingClient.newCall(request).execute()) {
+            if (!response.isSuccessful() || response.body() == null) throw new IOException("Azure Speech HTTP " + response.code());
+            JSONArray phrases = new JSONObject(response.body().string()).getJSONArray("phrases");
+            var turns = new ArrayList<JSONObject>();
+            for (int i = 0; i < phrases.length(); i++) {
+                JSONObject phrase = phrases.getJSONObject(i);
+                String text = phrase.optString("text").trim();
+                if (text.isEmpty()) continue;
+                int speaker = phrase.optInt("speaker", -1);
+                turns.add(new JSONObject().put("start", Math.max(0, phrase.optLong("offsetMilliseconds")))
+                        .put("speaker", speaker >= 0 ? "Sprecher " + speaker : "Unbekannt").put("text", text));
+            }
+            turns.sort(Comparator.comparingLong(turn -> turn.optLong("start")));
+            return new JSONArray(turns);
+        }
+    }
+
+    JSONObject meetingDraft(BackendSettings.Endpoint endpoint, String prompt, JSONArray transcript) throws IOException, JSONException {
+        JSONArray messages = new JSONArray()
+                .put(new JSONObject().put("role", "system").put("content", prompt))
+                .put(new JSONObject().put("role", "user").put("content", transcript.toString()));
+        String body = new JSONObject().put("model", endpoint.model()).put("messages", messages).toString();
+        Request request = compatibleRequest(endpoint, endpoint.route("chat", "completions")).post(RequestBody.create(body, JSON)).build();
+        var draftClient = client.newBuilder().readTimeout(90, TimeUnit.SECONDS).callTimeout(90, TimeUnit.SECONDS).build();
+        try (Response response = draftClient.newCall(request).execute()) {
+            if (!response.isSuccessful() || response.body() == null) throw new IOException("LLM HTTP " + response.code());
+            String content = new JSONObject(response.body().string()).getJSONArray("choices").getJSONObject(0)
+                    .getJSONObject("message").getString("content").trim().replaceAll("(?s)^```(?:json)?\\s*|\\s*```$", "");
+            JSONObject raw = new JSONObject(content);
+            JSONObject draft = new JSONObject();
+            for (String group : new String[]{"decisions", "tasks", "openQuestions"}) {
+                JSONArray entries = raw.getJSONArray(group);
+                JSONArray items = new JSONArray();
+                for (int i = 0; i < entries.length() && items.length() < 40; i++) {
+                    JSONObject entry = entries.optJSONObject(i);
+                    if (entry == null) continue;
+                    int source = entry.optInt("source");
+                    String text = entry.optString("text").trim();
+                    if (source < 1 || source > transcript.length() || text.isEmpty()) continue;
+                    items.put(new JSONObject().put("text", text.substring(0, Math.min(600, text.length()))).put("source", source));
+                }
+                draft.put(group, items);
+            }
+            return draft;
+        }
     }
 
     Runnable translate(BackendSettings.Translator config, String text, String context, Set<String> languages, TranslationEvents events) {

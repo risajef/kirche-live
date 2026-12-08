@@ -30,12 +30,23 @@ try {
   child = spawn(executable, { cwd: temp, env, stdio: ['ignore', 'pipe', 'inherit'] });
   stdout = createInterface({ input: child.stdout });
   closed = once(child, 'close');
-  const [startup] = await Promise.race([
-    once(stdout, 'line', { signal: AbortSignal.timeout(10_000) }),
+  const startup = [];
+  const actualPort = (async () => {
+    let port;
+    for await (const line of stdout) {
+      startup.push(line);
+      port ??= /^  Technik im Browser +http:\/\/localhost:(\d+)\/$/.exec(line)?.[1];
+      if (port && line.trim() === `Privates Protokoll     http://localhost:${port}/protocol`) return port;
+    }
+  })();
+  const port = await Promise.race([
+    actualPort,
     closed.then(([code]) => { throw new Error(`Executable wurde vor dem Start beendet (Exit-Code ${code}).`); }),
+    new Promise((_, reject) => {
+      setTimeout(() => reject(new Error('Startadressen fehlen.')), 10_000).unref();
+    }),
   ]);
-  const port = /^Kirche Live auf Port (\d+)$/.exec(startup)?.[1];
-  assert.ok(port, startup);
+  assert.ok(port, startup.join('\n'));
 
   const request = (path, options) => fetch(`http://127.0.0.1:${port}${path}`, {
     ...options, signal: AbortSignal.timeout(5000),
@@ -48,6 +59,8 @@ try {
     ['/styles.css', /\.studio/],
     ['/app.js', /function operator/],
     ['/capture.js', /registerProcessor/],
+    ['/protocol', /Sitzungsprotokoll/],
+    ['/protocol.js', /api\/meetings/],
     ['/languages.js', /Deutsch/],
     ['/translation-languages.js', /Japanisch/],
   ]) {

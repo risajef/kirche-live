@@ -30,3 +30,14 @@ dependencies {
     testImplementation 'org.json:json:20250517'
     testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
 }
+
+def meetingAssets = tasks.register('bundleMeetingAssets', Sync) {
+    from('../../public') {
+        include 'protocol.html', 'protocol.js', 'meeting-capture.js', 'meeting-summary.txt', 'styles.css', 'dm-sans*.woff2', 'dm-sans-OFL.txt'
+        into 'meeting'
+    }
+    into layout.buildDirectory.dir('generated/meetingAssets')
+}
+
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/meetingAssets'))
+tasks.named('preBuild').configure { dependsOn meetingAssets }

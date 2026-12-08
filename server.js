@@ -12,14 +12,23 @@ import { credentialStatus, credentialUpdates, providerEnvironment, readCredentia
 import { languages, sourceLanguages } from './public/languages.js';
 import { audioSampleRate, maxClipSeconds } from './public/segments.js';
 import { openSessions } from './session-store.js';
+import { meetingProtocol } from './meeting-protocol.js';
 
 const maxAudioBytes = 44 + audioSampleRate * 2 * maxClipSeconds;
 const sessionIdleMs = 90_000;
 const audienceLeaseMs = 30_000;
 const separateLanguages = Object.keys(languages);
 const demoLanguages = ['de', 'en', 'fr', 'uk'];
+function lanAddresses() {
+  return Object.values(networkInterfaces()).flat().filter(item =>
+    item.family === 'IPv4' && !item.internal && !item.address.startsWith('169.254.')).map(item => item.address);
+}
+
 const assets = {
   '/': ['index.html', 'text/html'],
+  '/protocol': ['protocol.html', 'text/html'],
+  '/protocol.js': ['protocol.js', 'text/javascript'],
+  '/meeting-capture.js': ['meeting-capture.js', 'text/javascript'],
   '/app.js': ['app.js', 'text/javascript'],
   '/capture.js': ['capture.js', 'text/javascript'],
   '/segments.js': ['segments.js', 'text/javascript'],
@@ -92,6 +101,8 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
   const canConfigureProviders = Boolean(credentialsFile && (env.OPERATOR_PASSWORD || '').length >= 16);
   let credentials = credentialsFile ? readCredentials(credentialsFile) : {};
   let effectiveEnv = providerEnvironment(env, credentials);
+  const meetings = sessionsFile && meetingProtocol(join(dirname(sessionsFile), 'meetings'), () => effectiveEnv, () =>
+    isSea() ? getAsset('meeting-summary.txt', 'utf8') : readFile(new URL('./public/meeting-summary.txt', import.meta.url), 'utf8'));
 
   function availableProviders(settings) {
     try {
@@ -222,9 +233,8 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     const host = request.headers.host || 'localhost';
     const url = new URL(`http://${host}`);
     if (env.HOST === '0.0.0.0' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
-      const addresses = Object.values(networkInterfaces()).flat().filter(item =>
-        item.family === 'IPv4' && !item.internal && !item.address.startsWith('169.254.'));
-      if (addresses.length) url.hostname = addresses[0].address;
+      const [address] = lanAddresses();
+      if (address) url.hostname = address;
     }
     return url.origin;
   }
@@ -272,6 +282,22 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     const path = new URL(request.url, 'http://localhost').pathname;
     const method = request.method;
+    if (path === '/protocol' || path === '/api/meetings' || path.startsWith('/api/meetings/')) {
+      const address = request.socket.remoteAddress;
+      const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || '');
+      const forwarded = Object.keys(request.headers).some(name => name === 'forwarded' || name.startsWith('x-forwarded-'));
+      if (!meetings || !localHost || forwarded || !['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(address)) {
+        throw new HttpError(404, 'Diese Ansicht ist nur am Gastgebergerät verfügbar.');
+      }
+      if (path !== '/protocol') {
+        auth(request);
+        if (request.headers['sec-fetch-site'] === 'cross-site' ||
+            (request.headers.origin && request.headers.origin !== 'http://' + request.headers.host)) {
+          throw new HttpError(403, 'Öffne das Protokoll über localhost auf dem Gastgebergerät.');
+        }
+        return meetings(request, response, path);
+      }
+    }
     if (method === 'GET' && (Object.hasOwn(assets, path) || path === '/listen' || /^\/listen\/[a-f0-9]{32}$/.test(path))) {
       const [file, type] = Object.hasOwn(assets, path) ? assets[path] : assets['/'];
       const font = type === 'font/woff2';
@@ -703,7 +729,7 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     handle(request, response).catch(error => {
       if (response.destroyed) return;
       if (response.headersSent) return response.end();
-      if (!(error instanceof HttpError)) console.error('Anfrage fehlgeschlagen:', error.name);
+      if (!error.status) console.error('Anfrage fehlgeschlagen:', error.name);
       json(response, error.status || 500, { error: error.status ? error.message : 'Die Anfrage konnte nicht abgeschlossen werden.' });
     });
   });
@@ -730,5 +756,30 @@ if (executable || (process.argv[1] && import.meta.url === pathToFileURL(process.
   const root = executable ? dirname(process.execPath) : process.cwd();
   const credentialsFile = join(root, '.env.provider-credentials.json');
   const server = buildServer(process.env, undefined, credentialsFile, join(root, '.kirche-live', 'sessions.sqlite'));
-  server.listen(port, host, () => console.log(`Kirche Live auf Port ${server.address().port}`));
+  server.on('error', error => {
+    console.error(error.code === 'EADDRINUSE'
+      ? `Port ${port} ist bereits belegt. Beende den anderen Server oder ändere PORT in .env.`
+      : `Der Server konnte nicht gestartet werden. ${error.message}`);
+    process.exitCode = 1;
+  });
+  server.listen(port, host, () => {
+    const actualPort = server.address().port;
+    const local = `http://localhost:${actualPort}`;
+    const bind = server.address().address;
+    const wildcard = bind === '0.0.0.0' || bind === '::';
+    const loopback = bind === '127.0.0.1' || bind === '::1';
+    const explicit = `http://${bind.includes(':') ? '[' + bind + ']' : bind}:${actualPort}`;
+    const wifi = wildcard ? lanAddresses().map(address => `http://${address}:${actualPort}`) : loopback ? [] : [explicit];
+    const guestOrigins = process.env.PUBLIC_URL ? [new URL(process.env.PUBLIC_URL).origin] : wifi;
+    console.log([
+      'Kirche Live läuft. Lass dieses Fenster geöffnet.',
+      `  Technik im Browser     ${wildcard || loopback ? local : explicit}/`,
+      wildcard || loopback ? `  Privates Protokoll     ${local}/protocol`
+        : '  Privates Protokoll     Für localhost HOST=0.0.0.0 setzen und neu starten.',
+      ...guestOrigins.map(origin => `  Publikum               ${origin}/listen`),
+      ...(guestOrigins.length ? [] : ['  Publikum im WLAN       HOST=0.0.0.0 in .env setzen, dann neu starten.']),
+      ...(process.env.OPERATOR_PASSWORD || (process.env.APP_MODE && process.env.APP_MODE !== 'demo') ? [] : ['  Demo-Kennwort           demo']),
+      '  Server beenden          Strg+C',
+    ].join('\n'));
+  });
 }

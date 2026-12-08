@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sitzungsprotokoll · Kirche Live</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/protocol.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="brand" href="/" id="protocol-home"><span class="mark" aria-hidden="true">✦</span>Kirche Live</a>
+  </header>
+  <main class="meeting">
+    <h1>Sitzungsprotokoll</h1>
+    <p>Privat auf diesem Gastgebergerät. Für die Sprecherzuordnung wird die Aufnahme an Azure Speech gesendet.</p>
+    <form id="meeting-login" class="card operator-login">
+      <label for="meeting-password">Kennwort der Technik</label>
+      <input id="meeting-password" type="password" autocomplete="current-password" required maxlength="256">
+      <button type="submit">Entsperren</button>
+    </form>
+    <p id="meeting-status" role="status" aria-live="polite"></p>
+    <div id="meeting-workspace" hidden>
+      <section class="card meeting-card">
+        <label for="meeting-title">Titel für neue Sitzung</label>
+        <input id="meeting-title" placeholder="Teamsitzung" maxlength="120">
+        <div class="actions">
+          <button type="button" id="meeting-record">Aufnehmen</button>
+          <button type="button" id="meeting-stop" hidden>Aufnahme stoppen</button>
+          <button type="button" id="meeting-upload" class="secondary">Audio importieren</button>
+          <button type="button" id="meeting-retry" class="secondary" hidden>Audio erneut speichern</button>
+          <input type="file" id="meeting-file" accept=".wav,.mp3,.flac,.ogg,.opus" hidden>
+        </div>
+        <p class="fine">Bis 30 Min. pro Mikrofonaufnahme. Importiert werden WAV, MP3, FLAC und Ogg bis 64 MB.</p>
+        <label for="meeting-select">Gespeicherte Sitzungen</label>
+        <select id="meeting-select"><option value="">Sitzung wählen</option></select>
+      </section>
+      <section class="card meeting-card" id="meeting-detail" hidden>
+        <h2 id="meeting-heading"></h2>
+        <div class="actions">
+          <button type="button" id="meeting-analyze">Sprecher zuordnen</button>
+          <button type="button" class="secondary" id="meeting-play">Original laden</button>
+        </div>
+        <audio id="meeting-player" controls hidden></audio>
+        <div class="actions" id="meeting-rename-tools" hidden>
+          <label for="meeting-speaker">Sprecher</label>
+          <select id="meeting-speaker"></select>
+          <input id="meeting-new-name" aria-label="Neuer Sprechername" placeholder="Neuer Name" maxlength="120">
+          <button type="button" class="secondary" id="meeting-rename">Alle Beiträge umbenennen</button>
+        </div>
+        <div id="meeting-turns"></div>
+        <label for="meeting-notes">Protokollnotizen</label>
+        <textarea id="meeting-notes" rows="7" placeholder="Beschlüsse, Aufgaben und offene Punkte"></textarea>
+        <div class="actions">
+          <button type="button" class="secondary" id="meeting-draft" hidden>Entwurf mit LLM erstellen</button>
+          <button type="button" id="meeting-save">Speichern</button>
+          <button type="button" class="secondary" id="meeting-export">Als Text exportieren</button>
+        </div>
+        <section id="meeting-draft-preview" hidden aria-label="KI-Protokollentwurf">
+          <div id="meeting-draft-content"></div>
+          <button type="button" class="secondary" id="meeting-accept">In Protokollnotizen übernehmen</button>
+        </section>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
