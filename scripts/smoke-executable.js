@@ -77,6 +77,7 @@ try {
   for (const path of ['/', '/listen', '/protocol']) {
     const html = await (await request(path)).text();
     assert.match(html, /<link rel="icon"[^>]+kirche-live-icon\.png/);
+    assert.match(html, /<link rel="icon"[^>]+kirche-live-icon\.svg/);
     assert.match(html, /<img class="mark"[^>]+kirche-live-mark\.png/);
   }
   for (const path of ['/kirche-live-mark.png', '/kirche-live-icon.png']) {
@@ -85,6 +86,9 @@ try {
     const bytes = Buffer.from(await png.arrayBuffer());
     assert.deepEqual(bytes.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   }
+  const svg = await request('/kirche-live-icon.svg');
+  assert.equal(svg.headers.get('content-type'), 'image/svg+xml');
+  assert.match(await svg.text(), /<title[^>]*>Kirche Live<\/title>/);
   const font = await request('/dm-sans.woff2');
   assert.equal(font.headers.get('content-type'), 'font/woff2');
   assert.equal(Buffer.from(await font.arrayBuffer()).subarray(0, 4).toString(), 'wOF2');

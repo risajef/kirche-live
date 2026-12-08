@@ -38,6 +38,7 @@ const assets = {
   '/styles.css': ['styles.css', 'text/css'],
   '/kirche-live-mark.png': ['kirche-live-mark.png', 'image/png'],
   '/kirche-live-icon.png': ['kirche-live-icon.png', 'image/png'],
+  '/kirche-live-icon.svg': ['kirche-live-icon.svg', 'image/svg+xml'],
   '/dm-sans.woff2': ['dm-sans.woff2', 'font/woff2'],
   '/dm-sans-latin-ext.woff2': ['dm-sans-latin-ext.woff2', 'font/woff2'],
 };

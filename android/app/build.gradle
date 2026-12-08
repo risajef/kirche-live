@@ -46,11 +46,11 @@ dependencies {
 
 def webAssets = tasks.register('bundleWebAssets', Sync) {
     from('../../public') {
-        include 'protocol.html', 'protocol.js', 'meeting-capture.js', 'meeting-summary.txt', 'styles.css', 'dm-sans*.woff2', 'dm-sans-OFL.txt', 'kirche-live-*.png'
+        include 'protocol.html', 'protocol.js', 'meeting-capture.js', 'meeting-summary.txt', 'styles.css', 'dm-sans*.woff2', 'dm-sans-OFL.txt', 'kirche-live-*.png', 'kirche-live-icon.svg'
         into 'meeting'
     }
     from('../../public') {
-        include 'kirche-live-*.png'
+        include 'kirche-live-*.png', 'kirche-live-icon.svg'
         into 'guest'
     }
     into layout.buildDirectory.dir('generated/webAssets')

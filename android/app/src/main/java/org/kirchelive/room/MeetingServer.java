@@ -76,6 +76,7 @@ final class MeetingServer extends NanoHTTPD {
             return switch (path) {
                 case "/protocol" -> asset("protocol.html", "text/html; charset=utf-8");
                 case "/protocol.js", "/meeting-capture.js" -> asset(path.substring(1), "text/javascript; charset=utf-8");
+                case "/kirche-live-icon.svg" -> asset(path.substring(1), "image/svg+xml");
                 case "/kirche-live-mark.png", "/kirche-live-icon.png" -> asset(path.substring(1), "image/png");
                 case "/styles.css" -> asset("styles.css", "text/css; charset=utf-8");
                 case "/dm-sans.woff2", "/dm-sans-latin-ext.woff2" -> asset(path.substring(1), "font/woff2");
