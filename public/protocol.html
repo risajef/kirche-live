@@ -27,17 +27,19 @@
     <p id="meeting-status" role="status" aria-live="polite"></p>
     <div id="meeting-workspace" hidden>
       <section class="card meeting-card">
-        <label for="meeting-title">Titel für neue Sitzung</label>
-        <input id="meeting-title" placeholder="Teamsitzung" maxlength="120">
-        <label for="meeting-mode">Aufnahmemodus</label>
-        <select id="meeting-mode">
-          <option value="live" selected>Live · Während der Aufnahme mitlesen</option>
-          <option value="precise">Präzise · Sprecher nach der Aufnahme zuordnen</option>
-        </select>
-        <div class="actions">
-          <button type="button" id="meeting-record">Aufnehmen</button>
-          <button type="button" id="meeting-stop" hidden>Aufnahme stoppen</button>
-          <button type="button" id="meeting-upload" class="secondary">Audio importieren</button>
+        <label for="meeting-title">Sitzungsname (optional)</label>
+        <input type="text" id="meeting-title" placeholder="Wird automatisch vergeben" maxlength="120">
+        <fieldset id="meeting-mode">
+          <legend>Aufnahmemodus</legend>
+          <div class="mode-toggle">
+            <label><input class="sr-only" type="radio" name="meeting-mode" value="live" checked><span>Live</span></label>
+            <label><input class="sr-only" type="radio" name="meeting-mode" value="precise"><span>Präzise</span></label>
+          </div>
+        </fieldset>
+        <div class="transport">
+          <button type="button" id="meeting-record" class="icon-button record" aria-label="Aufnahme starten" title="Aufnahme starten"><span aria-hidden="true"></span></button>
+          <button type="button" id="meeting-stop" class="icon-button record stop" aria-label="Aufnahme stoppen" title="Aufnahme stoppen" hidden><span aria-hidden="true"></span></button>
+          <button type="button" id="meeting-upload" class="icon-button secondary upload" aria-label="Audio importieren" title="Audio importieren"><span aria-hidden="true">↑</span></button>
           <button type="button" id="meeting-retry" class="secondary" hidden>Audio erneut speichern</button>
           <input type="file" id="meeting-file" accept=".wav,.mp3,.flac,.ogg,.opus" hidden>
         </div>

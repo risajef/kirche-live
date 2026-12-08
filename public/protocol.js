@@ -89,7 +89,6 @@ async function unlock(password) {
     if (!meetingProvider.diarization) {
       byId('provider-info').textContent += ' Für die automatische Sprecherzuordnung kann Azure in den erweiterten Einstellungen gewählt werden.';
       byId('analyze').textContent = 'Transkript erstellen';
-      byId('mode').querySelector('[value="precise"]').textContent = 'Präzise · Transkript nach der Aufnahme erstellen';
     }
   }
   await archive();
@@ -240,15 +239,6 @@ select.onchange = () => run(async () => {
   show(select.value ? await api('/' + select.value) : null);
 });
 
-function requireTitle() {
-  const title = byId('title').value.trim();
-  if (!title) {
-    status.textContent = 'Gib zuerst einen Titel für die Sitzung ein.';
-    byId('title').focus();
-  }
-  return title;
-}
-
 async function createCapture(title, mode) {
   const params = new URLSearchParams({ title, mode });
   return api('/capture?' + params, { method: 'POST', signal: AbortSignal.timeout(12_000) });
@@ -281,17 +271,15 @@ async function finishCapture(id, previews) {
   await archive(id);
 }
 
-byId('upload').onclick = () => {
-  if (requireTitle()) byId('file').click();
-};
+byId('upload').onclick = () => byId('file').click();
 
 const importTypes = { wav: 'audio/wav', mp3: 'audio/mpeg', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
 byId('file').onchange = () => {
   const [file] = byId('file').files;
   byId('file').value = '';
-  const title = requireTitle();
-  if (!file || !title) return;
+  if (!file) return;
+  const title = byId('title').value;
   run(async () => {
     const { importMeetingAudio } = await import('./meeting-import.js');
     await startRecordingLease();
@@ -399,13 +387,12 @@ function collectAudio(current, pcm) {
 }
 
 byId('record').onclick = () => {
-  const title = requireTitle();
-  if (!title) return;
+  const title = byId('title').value;
   run(async () => {
     await startRecordingLease();
     let microphone;
     let interrupted;
-    const mode = byId('mode').value;
+    const mode = byId('mode').querySelector(':checked').value;
     const current = { parts: [], queue: [], liveRanges: [], partBytes: 0, total: 0, offset: 0, previewQueue: Promise.resolve() };
     if (mode === 'live') current.liveDetector = new MeetingLiveSegments(range => current.liveRanges.push(range));
     try {

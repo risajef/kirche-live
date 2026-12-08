@@ -70,10 +70,12 @@ public class MeetingServerTest {
             String token = "Bearer " + server.url().split("#")[1];
             var empty = RequestBody.create(new byte[0], null);
             String id;
-            try (Response created = client.newCall(new Request.Builder().url(endpoint + "/capture?mode=live&title=Test")
+            try (Response created = client.newCall(new Request.Builder().url(endpoint + "/capture?mode=live")
                     .header("Authorization", token).post(empty).build()).execute()) {
                 assertEquals(201, created.code());
-                id = new JSONObject(created.body().string()).getString("id");
+                JSONObject meeting = new JSONObject(created.body().string());
+                assertTrue(meeting.getString("title").matches("Sitzung-\\d{4}(?:-\\d{2}){5}"));
+                id = meeting.getString("id");
             }
             byte[] chunk = { 1, 2, 3, 4 };
             for (int retry = 0; retry <= 1; retry++) {

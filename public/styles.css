@@ -106,7 +106,7 @@ meter, progress { display: block; width: 100%; accent-color: var(--accent); }
 .audio-picker select { position: absolute; z-index: 1; left: 0; top: calc(100% + .25rem); width: min(16rem, calc(100vw - 3rem)); }
 .compact-settings:disabled summary { pointer-events: none; opacity: .55; }
 .transport { flex: 0 0 auto; }
-.studio button.icon-button { min-height: 38px; width: 38px; padding: 0; border-radius: .15rem; }
+.transport button.icon-button { min-height: 38px; width: 38px; padding: 0; border-radius: .15rem; }
 .record { background: var(--accent); border-color: var(--accent); }
 .record span { width: .85rem; height: .85rem; background: white; border-radius: 50%; }
 .record.stop span { border-radius: .12rem; }
@@ -216,6 +216,13 @@ textarea {
 .meeting-card { display: grid; gap: .75rem; margin-block: 1rem; }
 .meeting-card h2, .meeting-card p, .meeting-card .actions { margin: 0; }
 .meeting-card audio { width: 100%; }
+.mode-toggle { display: inline-flex; border: 1px solid var(--accent); border-radius: .15rem; }
+.mode-toggle label { margin: 0; color: var(--accent); cursor: pointer; }
+.mode-toggle span { display: grid; min-height: 38px; padding: 0 .85rem; place-items: center; }
+.mode-toggle :checked + span { background: var(--accent); color: white; }
+.mode-toggle :focus-visible + span { outline: 3px solid var(--accent-dark); outline-offset: 2px; position: relative; }
+#meeting-mode:disabled .mode-toggle { opacity: .6; }
+#meeting-mode:disabled label { cursor: default; }
 #meeting-live-turns { max-height: min(52vh, 28rem); overflow-y: auto; padding-inline-start: 1.3rem; margin: 0; }
 #meeting-live-turns li { overflow-wrap: anywhere; padding-block: .34rem; }
 #meeting-live-turns li + li { border-top: 1px solid var(--line); }

@@ -47,6 +47,8 @@
       <dialog id="session-dialog">
         <form id="session-form">
           <h2>Neue Sitzung</h2>
+          <label for="session-title">Sitzungsname (optional)</label>
+          <input type="text" id="session-title" placeholder="Wird automatisch vergeben" maxlength="120">
           <label for="session-source">Ausgangssprache</label>
           <select id="session-source"></select>
           <div class="actions">
@@ -136,7 +138,7 @@
       </details>
       <details class="card monitor" id="comparison" hidden>
         <summary>Übersetzungen vergleichen</summary>
-        <p>Azure Translator und das LLM erhalten denselben Ausschnitt in den oben gewählten Sprachen. Das LLM kann den vorherigen Kontext berücksichtigen.</p>
+        <p>«Vergleichen» sendet den eingegebenen Ausschnitt an Azure Translator und das LLM. Bei einer Aufnahme richtet sich die Übersetzung nach der Sprachwahl des Publikums.</p>
         <p id="comparison-config" class="fine" hidden>Hinterlege einen Azure-Translator-Schlüssel und die Zugangsdaten für das LLM.</p>
         <form id="comparison-form" hidden>
           <fieldset class="nested" id="fixed-targets">

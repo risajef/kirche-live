@@ -462,9 +462,8 @@ async function operator() {
   }
 
   function showSessions(sessions, id) {
-    const format = new Intl.DateTimeFormat('de-CH', { dateStyle: 'short', timeStyle: 'short' });
     sessionSelect.replaceChildren(new Option('Sitzung wählen', ''), ...sessions.map(item =>
-      new Option(`${format.format(item.created)} · ${flags[item.source]} ${languages[item.source][0]} · ${item.clips} Abschn.`, item.id)));
+      new Option(`${item.title} · ${flags[item.source]} ${languages[item.source][0]} · ${item.clips} Abschn.`, item.id)));
     sessionSelect.value = id || '';
   }
 
@@ -531,10 +530,10 @@ async function operator() {
     return room;
   }
 
-  async function createSession(language) {
+  async function createSession(language, title) {
     const data = await api('/api/sessions', {
       method: 'POST', headers: { Authorization: authorization, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source: language }),
+      body: JSON.stringify({ source: language, title }),
     });
     const room = attachSession(data);
     refreshSessions().catch(() => {});
@@ -562,6 +561,7 @@ async function operator() {
     }
   };
   newSession.onclick = () => {
+    byId('session-title').value = '';
     byId('session-source').value = source.value;
     notice('session-message', '');
     sessionDialog.showModal();
@@ -572,7 +572,7 @@ async function operator() {
     const button = event.currentTarget.querySelector('[type="submit"]');
     button.disabled = true;
     try {
-      await createSession(byId('session-source').value);
+      await createSession(byId('session-source').value, byId('session-title').value);
       sessionDialog.close();
     } catch (error) {
       notice('session-message', error.message);

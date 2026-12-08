@@ -18,11 +18,13 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputFilter;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -55,6 +57,7 @@ public final class MainActivity extends Activity {
     private ImageView qr;
     private Button start;
     private Button stop;
+    private EditText roomTitle;
     private BackendSettings backendSettings;
     private TextView backendSummary;
     private Button settings;
@@ -67,6 +70,7 @@ public final class MainActivity extends Activity {
     private Session session;
 
     private static final class Session {
+        final String title;
         final Map<String, String> languages;
         final ArrayDeque<Transcript> pending = new ArrayDeque<>();
         final TranslationContext context = new TranslationContext();
@@ -78,7 +82,8 @@ public final class MainActivity extends Activity {
         Call transcription;
         Runnable cancelTranslation;
 
-        Session(Map<String, String> languages, BackendSettings.Selection backends) {
+        Session(String title, Map<String, String> languages, BackendSettings.Selection backends) {
+            this.title = title;
             this.languages = languages;
             this.backends = backends;
         }
@@ -155,7 +160,7 @@ public final class MainActivity extends Activity {
         meeting.setOnClickListener(view -> openMeeting());
         layout.addView(meeting);
         addGap(layout, 16);
-        layout.addView(text("Zielsprachen auswählen (bis zu drei)", 17));
+        layout.addView(text("Zielsprachen für Raum und Vergleich (bis zu drei)", 17));
         addLanguage(layout, "en", "English", true);
         addLanguage(layout, "fr", "Français", true);
         addLanguage(layout, "uk", "Українська", true);
@@ -163,6 +168,15 @@ public final class MainActivity extends Activity {
         addLanguage(layout, "ar", "العربية", false);
         addLanguage(layout, "pl", "Polski", false);
         addGap(layout, 12);
+        TextView roomTitleLabel = text("Sitzungsname (optional)", 16);
+        layout.addView(roomTitleLabel);
+        roomTitle = new EditText(this);
+        roomTitle.setId(View.generateViewId());
+        roomTitleLabel.setLabelFor(roomTitle.getId());
+        roomTitle.setSingleLine();
+        roomTitle.setFilters(new InputFilter[] { new InputFilter.LengthFilter(120) });
+        roomTitle.setHint("Wird automatisch vergeben");
+        layout.addView(roomTitle);
         start = new Button(this);
         start.setText("Raum starten");
         start.setOnClickListener(view -> requestStart());
@@ -323,7 +337,9 @@ public final class MainActivity extends Activity {
             status.setText(issue + " Öffne die Cloud-Einstellungen.");
             return;
         }
-        Session current = new Session(targets, backends);
+        String title = SessionTitle.resolve("Übersetzung", roomTitle.getText().toString(), System.currentTimeMillis());
+        Session current = new Session(title, targets, backends);
+        roomTitle.setHint(current.title);
         session = current;
         setBusy(true);
         if (!backends.speech().streaming()) {
@@ -464,6 +480,8 @@ public final class MainActivity extends Activity {
         start.setVisibility(busy ? View.GONE : View.VISIBLE);
         stop.setVisibility(busy ? View.VISIBLE : View.GONE);
         choices.values().forEach(box -> box.setEnabled(!busy));
+        roomTitle.setEnabled(!busy);
+        if (!busy) roomTitle.setHint("Wird automatisch vergeben");
         settings.setEnabled(!busy);
         compare.setEnabled(!busy);
         releaseNotice.setEnabled(!busy);

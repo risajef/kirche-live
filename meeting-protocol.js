@@ -3,6 +3,7 @@ import { createReadStream, createWriteStream, openAsBlob } from 'node:fs';
 import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { sessionTitle } from './session-title.js';
 import { analysisWindowBytes, bytesPerSecond, maximumChunkBytes, maximumRecordingBytes, wavHeader } from './public/meeting-audio.js';
 
 const maximumBytes = 64 * 1024 * 1024;
@@ -241,10 +242,11 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
         .map(({ id, title, created }) => ({ id, title, created })).sort((a, b) => b.created - a.created) });
     }
     if (path === '/api/meetings/capture' && method === 'POST') {
-      const title = (url.searchParams.get('title') || '').trim().slice(0, 120);
       const mode = url.searchParams.get('mode');
-      if (!title || !['live', 'precise'].includes(mode)) throw new MeetingError(400, 'Titel oder Aufnahmemodus fehlt.');
-      const meeting = { id: randomUUID(), title, mode, type: 'audio/wav', created: Date.now(),
+      if (!['live', 'precise'].includes(mode)) throw new MeetingError(400, 'Wähle einen gültigen Aufnahmemodus.');
+      const created = Date.now();
+      const title = sessionTitle('Sitzung', url.searchParams.get('title'), created);
+      const meeting = { id: randomUUID(), title, mode, type: 'audio/wav', created,
         incremental: true, analyzed: false, turns: [], notes: '', audioBytes: 0 };
       await mkdir(directory(meeting.id), { recursive: true, mode: 0o700 });
       await writeFile(audioPath(meeting), wavHeader(0), { mode: 0o600 });
@@ -253,12 +255,13 @@ export function meetingProtocol(root, environment, summaryPrompt, fetcher = fetc
     }
     if (path === '/api/meetings' && method === 'POST') {
       const type = request.headers['content-type'];
-      const title = (url.searchParams.get('title') || '').trim().slice(0, 120);
-      if (!title || !audioTypes.has(type)) throw new MeetingError(400, 'Gib einen Titel ein und verwende WAV, MP3, FLAC oder Ogg.');
+      if (!audioTypes.has(type)) throw new MeetingError(400, 'Verwende WAV, MP3, FLAC oder Ogg.');
       if (!Number.isSafeInteger(length) || length < 1 || length > maximumBytes) {
         throw new MeetingError(413, 'Die Audiodatei muss zwischen 1 Byte und 64 MB gross sein.');
       }
-      const meeting = { id: randomUUID(), title, type, created: Date.now(), analyzed: false, turns: [], notes: '' };
+      const created = Date.now();
+      const title = sessionTitle('Sitzung', url.searchParams.get('title'), created);
+      const meeting = { id: randomUUID(), title, type, created, analyzed: false, turns: [], notes: '' };
       await mkdir(directory(meeting.id), { recursive: true, mode: 0o700 });
       try {
         await pipeline(request, createWriteStream(audioPath(meeting), { flags: 'wx', mode: 0o600 }));

@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { buildServer } from '../server.js';
 import { createProviders, ProviderHttpError } from '../providers.js';
@@ -88,6 +89,13 @@ test('OS-02–OS-04, LT-04 local sessions keep audio, language history and speec
   const directory = await mkdtemp(join(tmpdir(), 'kirche-sessions-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, 'sessions.sqlite');
+  const legacyId = 'a'.repeat(32);
+  const legacy = new DatabaseSync(database);
+  legacy.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT NOT NULL, created INTEGER NOT NULL,
+      updated INTEGER NOT NULL, languages TEXT NOT NULL DEFAULT '[]')`);
+  const legacyDate = new Date(2025, 0, 2, 3, 4, 5).getTime();
+  legacy.prepare('INSERT INTO sessions (id, source, created, updated) VALUES (?, ?, ?, ?)').run(legacyId, 'fr', legacyDate, legacyDate);
+  legacy.close();
   const env = { OPERATOR_PASSWORD: 'testing-password-long' };
   let synthesisCalls = 0;
   let failTranscriptionAt;
@@ -113,9 +121,11 @@ test('OS-02–OS-04, LT-04 local sessions keep audio, language history and speec
   assert.equal((await read()).data.status, 'waiting');
   const created = await send(first, '/api/sessions', { source: 'de' });
   assert.equal(created.status, 201);
-  const { id } = await created.json();
+  const { id, title } = await created.json();
+  assert.match(title, /^Übersetzung-\d{4}(?:-\d{2}){5}$/);
   const selected = (await read()).data;
   assert.equal(selected.id, id);
+  assert.equal(selected.title, undefined);
   assert.equal(selected.recording, false);
   const path = `/api/room/${id}`;
   const clip = (request, index) => request(path + '/clip', {
@@ -140,8 +150,12 @@ test('OS-02–OS-04, LT-04 local sessions keep audio, language history and speec
   const restarted = await (await second('/api/sessions', { headers: authorization })).json();
   assert.equal(restarted.selected, null);
   assert.equal(restarted.sessions[0].id, id);
+  assert.equal(restarted.sessions[0].title, title);
+  assert.equal(restarted.sessions.find(item => item.id === legacyId).title, 'Übersetzung-2025-01-02-03-04-05');
   assert.equal((await second(speechPath)).status, 404);
-  assert.equal((await send(second, `/api/sessions/${id}/select`)).status, 200);
+  const reselected = await send(second, `/api/sessions/${id}/select`);
+  assert.equal(reselected.status, 200);
+  assert.equal((await reselected.json()).title, title);
   assert.equal(await (await second(speechPath)).text(), 'synthesized audio');
   assert.equal(synthesisCalls, 1);
   const audio = `/api/sessions/${id}/audio/0`;
@@ -165,6 +179,10 @@ test('OS-02–OS-04, LT-04 local sessions keep audio, language history and speec
   assert.equal(recovered.captions[3].hasAudio, true);
   assert.equal(recovered.captions[3].text, '');
   assert.equal(recovered.captions[4].text, 'Original 4');
+  await send(second, path + '/end');
+  const named = await send(second, '/api/sessions', { source: 'de', title: '  Gottesdienst  ' });
+  assert.equal(named.status, 201);
+  assert.equal((await named.json()).title, 'Gottesdienst');
 });
 
 test('demo shares only an authorized room and sends ordered, deduplicated captions', { timeout: 5000 }, async t => {

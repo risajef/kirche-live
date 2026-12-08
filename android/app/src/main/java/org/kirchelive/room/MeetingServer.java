@@ -233,14 +233,15 @@ final class MeetingServer extends NanoHTTPD {
 
     private Response upload(IHTTPSession request) throws IOException, JSONException, Issue {
         String type = request.getHeaders().getOrDefault("content-type", "");
-        String title = request.getParms().getOrDefault("title", "").trim();
-        if (title.isEmpty() || extension(type) == null) {
-            throw new Issue(Response.Status.BAD_REQUEST, "Gib einen Titel ein und verwende WAV, MP3, FLAC oder Ogg.");
+        if (extension(type) == null) {
+            throw new Issue(Response.Status.BAD_REQUEST, "Verwende WAV, MP3, FLAC oder Ogg.");
         }
         int length = length(request, 64 * 1024 * 1024);
         String id = UUID.randomUUID().toString();
-        JSONObject meeting = new JSONObject().put("id", id).put("type", type).put("title", title.substring(0, Math.min(title.length(), 120)))
-                .put("created", System.currentTimeMillis()).put("analyzed", false).put("notes", "").put("turns", new JSONArray());
+        long created = System.currentTimeMillis();
+        String title = SessionTitle.resolve("Sitzung", request.getParms().getOrDefault("title", ""), created);
+        JSONObject meeting = new JSONObject().put("id", id).put("type", type).put("title", title)
+                .put("created", created).put("analyzed", false).put("notes", "").put("turns", new JSONArray());
         Path folder = root.resolve(id);
         Files.createDirectory(folder);
         Path file = audio(meeting);
@@ -266,14 +267,15 @@ final class MeetingServer extends NanoHTTPD {
     }
 
     private Response createCapture(IHTTPSession request) throws IOException, JSONException, Issue {
-        String title = request.getParms().getOrDefault("title", "").trim();
         String mode = request.getParms().getOrDefault("mode", "");
-        if (title.isEmpty() || !("live".equals(mode) || "precise".equals(mode))) {
-            throw new Issue(Response.Status.BAD_REQUEST, "Titel oder Aufnahmemodus fehlt.");
+        if (!("live".equals(mode) || "precise".equals(mode))) {
+            throw new Issue(Response.Status.BAD_REQUEST, "Wähle einen gültigen Aufnahmemodus.");
         }
         String id = UUID.randomUUID().toString();
+        long created = System.currentTimeMillis();
+        String title = SessionTitle.resolve("Sitzung", request.getParms().getOrDefault("title", ""), created);
         JSONObject meeting = new JSONObject().put("id", id).put("type", "audio/wav")
-                .put("title", title.substring(0, Math.min(title.length(), 120))).put("created", System.currentTimeMillis())
+                .put("title", title).put("created", created)
                 .put("mode", mode).put("incremental", true).put("analyzed", false)
                 .put("notes", "").put("turns", new JSONArray()).put("audioBytes", 0);
         Files.createDirectory(root.resolve(id));

@@ -74,13 +74,15 @@ test('MP-04 maintains a two-hour meeting timeline, ranged playback and isolated 
   assert.equal(analyzed.turns[5].start, 100 * 60 * 1000 + 250);
   assert.equal(analyzed.turns[5].speaker, 'Teil 6 · Sprecher 1');
 
-  const live = await (await post('/capture?mode=live&title=Live')).json();
+  const live = await (await post('/capture?mode=live&title=%20')).json();
+  assert.match(live.title, /^Sitzung-\d{4}(?:-\d{2}){5}$/);
   const prefix = '/' + live.id;
   await post(prefix + '/chunk?offset=0', data);
   const preview = await (await post(prefix + '/preview?offset=0&length=4')).json();
   assert.deepEqual(preview.turns, [{ text: 'Test', speaker: 'Live', start: 250 }]);
   assert.equal(requests.at(-1).diarize, false);
   const reopened = await (await fetch(base + prefix)).json();
+  assert.equal(reopened.title, live.title);
   assert.deepEqual(reopened.liveTurns, preview.turns);
   await post(prefix + '/finish');
   const draft = await (await post(prefix + '/draft')).json();

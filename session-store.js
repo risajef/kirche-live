@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { sessionTitle } from './session-title.js';
 
 export function openSessions(path) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -11,7 +12,7 @@ export function openSessions(path) {
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS sessions (
       id TEXT PRIMARY KEY, source TEXT NOT NULL, created INTEGER NOT NULL,
-      updated INTEGER NOT NULL, languages TEXT NOT NULL DEFAULT '[]'
+      updated INTEGER NOT NULL, languages TEXT NOT NULL DEFAULT '[]', title TEXT
     );
     CREATE TABLE IF NOT EXISTS clips (
       session TEXT NOT NULL REFERENCES sessions(id), idx INTEGER NOT NULL,
@@ -23,6 +24,9 @@ export function openSessions(path) {
       PRIMARY KEY (session, idx, language), FOREIGN KEY (session, idx) REFERENCES clips(session, idx)
     );
   `);
+  if (!db.prepare('PRAGMA table_info(sessions)').all().some(column => column.name === 'title')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN title TEXT');
+  }
   const sessionFields = `
     SELECT sessions.*, COUNT(clips.idx) AS clips, COALESCE(MAX(clips.idx) + 1, 0) AS nextIndex,
       COALESCE(SUM(clips.seconds), 0) AS seconds, COALESCE(SUM(clips.characters), 0) AS characters
@@ -30,7 +34,7 @@ export function openSessions(path) {
   `;
   const get = db.prepare(sessionFields + ' WHERE sessions.id = ? GROUP BY sessions.id');
   const list = db.prepare(sessionFields + ' GROUP BY sessions.id ORDER BY updated DESC, id');
-  const insert = db.prepare('INSERT INTO sessions (id, source, created, updated) VALUES (?, ?, ?, ?)');
+  const insert = db.prepare('INSERT INTO sessions (id, source, created, updated, title) VALUES (?, ?, ?, ?, ?)');
   const add = db.prepare('INSERT OR IGNORE INTO clips (session, idx, audio, seconds) VALUES (?, ?, ?, ?)');
   const finish = db.prepare('UPDATE clips SET caption = ?, characters = ? WHERE session = ? AND idx = ?');
   const touch = db.prepare('UPDATE sessions SET updated = ? WHERE id = ?');
@@ -42,16 +46,17 @@ export function openSessions(path) {
   const getSpeech = db.prepare('SELECT audio, type FROM speech WHERE session = ? AND idx = ? AND language = ?');
   const hasSpeech = db.prepare('SELECT 1 AS available FROM speech WHERE session = ? LIMIT 1');
   const addSpeech = db.prepare('INSERT OR IGNORE INTO speech VALUES (?, ?, ?, ?, ?)');
-  const metadata = row => row && { ...row, languages: JSON.parse(row.languages) };
+  const metadata = row => row && { ...row, title: row.title ?? sessionTitle('Übersetzung', '', row.created),
+    languages: JSON.parse(row.languages) };
   const captions = rows => rows.map(row => row.caption ? JSON.parse(row.caption) : {
     index: row.idx, text: '', translations: {}, requestedTargets: [], hasAudio: Boolean(row.hasAudio),
   });
 
   return {
-    create(source) {
+    create(source, title) {
       const id = randomBytes(16).toString('hex');
       const now = Date.now();
-      insert.run(id, source, now, now);
+      insert.run(id, source, now, now, sessionTitle('Übersetzung', title, now));
       return metadata(get.get(id));
     },
     get: id => metadata(get.get(id)),

@@ -261,7 +261,7 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     if (room?.id !== saved.id) {
       if (room) finish(room);
       room = {
-        id: saved.id, source: saved.source, persistent: true, recording: false, status: 'live',
+        id: saved.id, title: saved.title, source: saved.source, persistent: true, recording: false, status: 'live',
         targets: translationLanguages.filter(code => code !== saved.source), languages: new Set(saved.languages), activeLanguages: [],
         index: saved.nextIndex, seconds: saved.seconds, characters: saved.characters,
         audience: new Map(), captions: sessions.recent(saved.id), clients: new Set(), controller: new AbortController(),
@@ -270,7 +270,7 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
       };
       for (const client of listeners) send(client, 'state', snapshot(room));
     }
-    return snapshot(room);
+    return { ...snapshot(room), title: room.title };
   }
 
   function chooseProviders({ sttProvider, mtProvider }) {
@@ -395,12 +395,14 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     if (sessions && path === '/api/sessions' && ['GET', 'POST'].includes(method)) {
       auth(request);
       if (method === 'GET') {
-        return json(response, 200, { sessions: sessions.list(), selected: room?.persistent ? snapshot(room) : null });
+        return json(response, 200, {
+          sessions: sessions.list(), selected: room?.persistent ? { ...snapshot(room), title: room.title } : null,
+        });
       }
-      const { source } = await parseInput(request);
+      const { source, title } = await parseInput(request);
       if (!allowedLanguages.includes(source)) throw new HttpError(400, 'Wähle eine gültige Ausgangssprache.');
       requireIdle();
-      return json(response, 201, selectSession(sessions.create(source)));
+      return json(response, 201, selectSession(sessions.create(source, title)));
     }
     const archived = /^\/api\/sessions\/([a-f0-9]{32})\/(select|audio)(?:\/(\d{1,8}))?$/.exec(path);
     if (sessions && archived) {

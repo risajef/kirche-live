@@ -65,7 +65,7 @@ try {
     ['/styles.css', /\.studio/],
     ['/app.js', /function operator/],
     ['/capture.js', /registerProcessor/],
-    ['/protocol', /<option value="live" selected>/],
+    ['/protocol', /type="radio" name="meeting-mode" value="live" checked/],
     ['/protocol.js', /api\/meetings/],
     ['/meeting-import.js', /importMeetingAudio/],
     ['/meeting-microphone.js', /startMeetingMicrophone/],
