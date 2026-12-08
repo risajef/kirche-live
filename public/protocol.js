@@ -1,4 +1,5 @@
 import { bytesPerSecond, maximumRecordingBytes } from './meeting-audio.js';
+import { startMeetingMicrophone } from './meeting-microphone.js';
 
 const byId = id => document.getElementById('meeting-' + id);
 const status = byId('status');
@@ -241,7 +242,7 @@ function requireTitle() {
 
 async function createCapture(title, mode) {
   const params = new URLSearchParams({ title, mode });
-  return api('/capture?' + params, { method: 'POST' });
+  return api('/capture?' + params, { method: 'POST', signal: AbortSignal.timeout(12_000) });
 }
 
 async function saveChunk(id, data, offset) {
@@ -351,60 +352,52 @@ function drainCapture(current) {
   })().finally(() => { current.saving = undefined; });
 }
 
+function collectAudio(current, pcm) {
+  const bytes = Math.min(pcm.byteLength, maximumRecordingBytes - current.total);
+  if (bytes > 0) {
+    current.parts.push(bytes === pcm.byteLength ? pcm : pcm.slice(0, bytes));
+    current.total += bytes;
+    current.partBytes += bytes;
+  }
+  if (recording !== current) return;
+  if (current.partBytes >= (current.mode === 'live' ? 12 : 5) * bytesPerSecond) {
+    flushCapture(current);
+    void drainCapture(current).catch(() => {
+      if (recording === current) stopRecording();
+    });
+  }
+  if (current.total >= maximumRecordingBytes || current.total - current.offset > 90 * bytesPerSecond) {
+    stopRecording();
+  }
+}
+
 byId('record').onclick = () => {
   const title = requireTitle();
   if (!title) return;
   run(async () => {
-    if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
-      throw new Error('Öffne das Protokoll auf dem Gastgebergerät über localhost oder importiere eine Audiodatei.');
-    }
     await startRecordingLease();
-    let stream;
-    let context;
+    let microphone;
+    let interrupted;
+    const mode = byId('mode').value;
+    const current = { mode, parts: [], queue: [], partBytes: 0, total: 0, offset: 0, previewQueue: Promise.resolve() };
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false } });
-      context = new AudioContext({ sampleRate: 16000 });
-      await context.audioWorklet.addModule('/meeting-capture.js');
-      const node = new AudioWorkletNode(context, 'meeting-capture', { outputChannelCount: [1] });
-      const mode = byId('mode').value;
+      microphone = await startMeetingMicrophone(pcm => collectAudio(current, pcm), message => {
+        interrupted = message;
+        if (recording === current) stopRecording(message);
+      });
       const saved = await createCapture(title, mode);
-      const current = { id: saved.id, mode, stream, node, context, parts: [], queue: [],
-        partBytes: 0, total: 0, offset: 0, previewQueue: Promise.resolve() };
-      let stopped;
-      current.done = new Promise(resolve => { stopped = resolve; });
+      current.id = saved.id;
+      current.microphone = microphone;
       resetAudio();
       show(saved);
       recording = current;
-      node.port.onmessage = ({ data }) => {
-        if (data.done) return stopped();
-        const bytes = Math.min(data.pcm.byteLength, maximumRecordingBytes - current.total);
-        if (bytes > 0) {
-          current.parts.push(bytes === data.pcm.byteLength ? data.pcm : data.pcm.slice(0, bytes));
-          current.total += bytes;
-          current.partBytes += bytes;
-        }
-        if (recording !== current) return;
-        if (current.partBytes >= (mode === 'live' ? 12 : 5) * bytesPerSecond) {
-          flushCapture(current);
-          void drainCapture(current).catch(() => {
-            if (recording === current) stopRecording();
-          });
-        }
-        if (current.total >= maximumRecordingBytes || current.total - current.offset > 90 * bytesPerSecond) {
-          stopRecording();
-        }
-      };
-      context.createMediaStreamSource(stream).connect(node).connect(context.destination);
-      await context.resume();
-      stream.getAudioTracks()[0].addEventListener('ended', () => {
-        if (recording === current) stopRecording();
-      }, { once: true });
       status.textContent = 'Aufnahme läuft …';
+      if (interrupted) setTimeout(() => {
+        if (recording === current) stopRecording(interrupted);
+      }, 0);
     } catch (error) {
-      recording = undefined;
-      stream?.getTracks().forEach(track => track.stop());
+      await microphone?.stop();
       await endRecordingLease();
-      if (context) await context.close();
       throw error;
     }
   });
@@ -418,32 +411,25 @@ async function completePending() {
   pendingAudio = undefined;
 }
 
-function stopRecording() {
+function stopRecording(message) {
   if (!recording) return;
   const current = recording;
   run(async () => {
     recording = undefined;
-    current.node.port.postMessage('stop');
-    let timeout;
-    try {
-      await Promise.race([current.done, new Promise(resolve => { timeout = setTimeout(resolve, 500); })]);
-    } finally {
-      clearTimeout(timeout);
-      current.stream.getTracks().forEach(track => track.stop());
-      await current.context.close();
-    }
+    await current.microphone.stop();
     if (!current.total) {
       await endRecordingLease();
-      throw new Error('Die Aufnahme enthält kein Audio.');
+      throw new Error(message || 'Die Aufnahme enthält kein Audio.');
     }
     flushCapture(current);
     pendingAudio = current;
     await completePending();
+    if (message) status.textContent = message + ' Das bereits aufgenommene Audio wurde gespeichert.';
   });
 }
 
 byId('retry').onclick = () => run(completePending, 'Audio wird gespeichert …');
-byId('stop').onclick = stopRecording;
+byId('stop').onclick = () => stopRecording();
 
 byId('analyze').onclick = () => run(async () => {
   const notes = byId('notes').value;

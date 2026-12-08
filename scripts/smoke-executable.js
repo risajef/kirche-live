@@ -68,6 +68,7 @@ try {
     ['/protocol', /Sitzungsprotokoll/],
     ['/protocol.js', /api\/meetings/],
     ['/meeting-import.js', /importMeetingAudio/],
+    ['/meeting-microphone.js', /startMeetingMicrophone/],
     ['/mediabunny.mjs', /BlobSource/],
     ['/languages.js', /Deutsch/],
     ['/translation-languages.js', /Japanisch/],

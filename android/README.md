@@ -29,7 +29,7 @@ MAI und kompatible Transkriptionsanbieter verarbeiten in der App WAV-Abschnitte 
 
 ## Privates Sitzungsprotokoll
 
-Öffne **Sitzungsprotokoll** in der App. Das Handy startet dafür einen lokalen Server und zeigt dieselbe Oberfläche wie Windows und Linux. Du kannst bis zu vier Stunden mit dem Mikrofon aufnehmen oder WAV, MP3, FLAC und Ogg im Präzisionsmodus importieren. **Live** zeigt ein vorläufiges Transkript während der Aufnahme. **Präzise** speichert die Aufnahme lokal, bis du die Verarbeitung startest.
+Öffne **Sitzungsprotokoll** in der App. Das Handy startet dafür einen lokalen Server und zeigt dieselbe Oberfläche wie Windows und Linux. Die App nimmt direkt über Android auf. Erlaube beim ersten Aufnehmen den Mikrofonzugriff und lass Kirche Live während der Aufnahme im Vordergrund. Du kannst bis zu vier Stunden mit dem Mikrofon aufnehmen oder WAV, MP3, FLAC und Ogg im Präzisionsmodus importieren. **Live** zeigt ein vorläufiges Transkript während der Aufnahme. **Präzise** speichert die Aufnahme lokal, bis du die Verarbeitung startest.
 
 Das OpenAI-Profil transkribiert sowohl im Live- als auch im Präzisionsmodus und erstellt auf Wunsch einen Protokollentwurf. Wenn du automatische Sprecherlabels brauchst, aktiviere unter **Erweiterte Einstellungen** Azure für die Sprecherzuordnung und hinterlege die Azure-Speech-Ressource und ihren Schlüssel. Im individuellen Profil verarbeitet Azure Speech das Aufnahmeaudio wie bisher. Für den Entwurf verwendest du dort das separat konfigurierte LLM.
 

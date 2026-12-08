@@ -300,7 +300,7 @@ public final class MainActivity extends Activity {
     }
 
     private void prepare() {
-        if (session != null || isFinishing() || isDestroyed()) return;
+        if (session != null || meetingDialog != null || isFinishing() || isDestroyed()) return;
         if (wifiAddress() == null) {
             status.setText("Verbinde dieses Handy zuerst mit einem WLAN mit IPv4.");
             return;
@@ -502,6 +502,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        if (meetingDialog != null) meetingDialog.stopMicrophoneInBackground();
         if (comparison != null) {
             comparison.dismiss();
             comparison = null;

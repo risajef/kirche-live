@@ -30,6 +30,7 @@ const assets = {
   '/protocol': ['protocol.html', 'text/html'],
   '/protocol.js': ['protocol.js', 'text/javascript'],
   '/meeting-capture.js': ['meeting-capture.js', 'text/javascript'],
+  '/meeting-microphone.js': ['meeting-microphone.js', 'text/javascript'],
   '/meeting-audio.js': ['meeting-audio.js', 'text/javascript'],
   '/meeting-import.js': ['meeting-import.js', 'text/javascript'],
   '/mediabunny.mjs': ['mediabunny.mjs', 'text/javascript'],

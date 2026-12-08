@@ -90,7 +90,7 @@ final class MeetingServer extends NanoHTTPD {
             if (method != Method.GET) throw new Issue(Response.Status.NOT_FOUND, "Seite nicht gefunden.");
             return switch (path) {
                 case "/protocol" -> asset("protocol.html", "text/html; charset=utf-8");
-                case "/protocol.js", "/meeting-capture.js", "/meeting-audio.js", "/meeting-import.js", "/mediabunny.mjs" -> asset(path.substring(1), "text/javascript; charset=utf-8");
+                case "/protocol.js", "/meeting-capture.js", "/meeting-microphone.js", "/meeting-audio.js", "/meeting-import.js", "/mediabunny.mjs" -> asset(path.substring(1), "text/javascript; charset=utf-8");
                 case "/kirche-live-icon.svg" -> asset(path.substring(1), "image/svg+xml");
                 case "/kirche-live-mark.png", "/kirche-live-icon.png" -> asset(path.substring(1), "image/png");
                 case "/mediabunny-LICENSE.txt" -> asset(path.substring(1), "text/plain; charset=utf-8");
