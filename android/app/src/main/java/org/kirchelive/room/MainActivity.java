@@ -18,6 +18,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
@@ -104,9 +105,17 @@ public final class MainActivity extends Activity {
         });
         setContentView(scroll);
 
-        TextView title = text("Kirche Live", 38);
-        title.setTypeface(Typeface.SERIF);
-        layout.addView(title);
+        LinearLayout brand = new LinearLayout(this);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.kirche_live_mark);
+        LinearLayout.LayoutParams markSize = new LinearLayout.LayoutParams(dp(44), dp(44));
+        markSize.setMarginEnd(dp(10));
+        brand.addView(mark, markSize);
+        TextView title = text("kirche live", 34);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        brand.addView(title);
+        layout.addView(brand);
         releaseNotice = new Button(this);
         releaseNotice.setVisibility(View.GONE);
         layout.addView(releaseNotice);

@@ -74,6 +74,17 @@ try {
     assert.equal(response.status, 200, path);
     assert.match(await response.text(), expected, path);
   }
+  for (const path of ['/', '/listen', '/protocol']) {
+    const html = await (await request(path)).text();
+    assert.match(html, /<link rel="icon"[^>]+kirche-live-icon\.png/);
+    assert.match(html, /<img class="mark"[^>]+kirche-live-mark\.png/);
+  }
+  for (const path of ['/kirche-live-mark.png', '/kirche-live-icon.png']) {
+    const png = await request(path);
+    assert.equal(png.headers.get('content-type'), 'image/png');
+    const bytes = Buffer.from(await png.arrayBuffer());
+    assert.deepEqual(bytes.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  }
   const font = await request('/dm-sans.woff2');
   assert.equal(font.headers.get('content-type'), 'font/woff2');
   assert.equal(Buffer.from(await font.arrayBuffer()).subarray(0, 4).toString(), 'wOF2');

@@ -36,6 +36,8 @@ const assets = {
   '/languages.js': ['languages.js', 'text/javascript'],
   '/translation-languages.js': ['translation-languages.js', 'text/javascript'],
   '/styles.css': ['styles.css', 'text/css'],
+  '/kirche-live-mark.png': ['kirche-live-mark.png', 'image/png'],
+  '/kirche-live-icon.png': ['kirche-live-icon.png', 'image/png'],
   '/dm-sans.woff2': ['dm-sans.woff2', 'font/woff2'],
   '/dm-sans-latin-ext.woff2': ['dm-sans-latin-ext.woff2', 'font/woff2'],
 };
@@ -354,11 +356,11 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     }
     if (method === 'GET' && (Object.hasOwn(assets, path) || path === '/listen' || /^\/listen\/[a-f0-9]{32}$/.test(path))) {
       const [file, type] = Object.hasOwn(assets, path) ? assets[path] : assets['/'];
-      const font = type === 'font/woff2';
+      const binary = !type.startsWith('text/');
       const contents = isSea()
-        ? font ? Buffer.from(getAsset(file)) : getAsset(file, 'utf8')
+        ? binary ? Buffer.from(getAsset(file)) : getAsset(file, 'utf8')
         : await readFile(new URL(`./public/${file}`, import.meta.url));
-      response.writeHead(200, { 'Content-Type': font ? type : `${type}; charset=utf-8` });
+      response.writeHead(200, { 'Content-Type': binary ? type : `${type}; charset=utf-8` });
       response.end(contents);
       return;
     }

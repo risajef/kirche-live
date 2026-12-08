@@ -50,7 +50,8 @@ body { margin: 0; }
 .share-popover .card { position: absolute; z-index: 2; inset: 1.6rem 0 auto auto; padding: .7rem; box-shadow: 0 .35rem 1.3rem #310b1320; }
 .share-popover img { display: block; }
 .share-popover button { width: 100%; }
-.mark { background: var(--accent); color: white; border-radius: 50%; width: 1.8rem; height: 1.8rem; display: grid; place-items: center; font-size: .95rem; }
+.mark { display: block; flex: none; width: 2rem; height: 2rem; }
+.brand-live { font-weight: 500; }
 .status { padding: .3rem .6rem; border-radius: .15rem; background: var(--pale); color: var(--accent); font-size: .8rem; font-weight: 700; text-align: center; }
 main { max-width: 1140px; margin: auto; padding: 0 1.25rem 4rem; }
 .intro { margin: clamp(1.3rem, 4vw, 2.5rem) 0 1rem; }
