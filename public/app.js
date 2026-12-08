@@ -65,6 +65,67 @@ function wav(samples) {
   return buffer;
 }
 
+function showDesktopUpdates(installed, authorization) {
+  const banner = byId('desktop-update');
+  const message = byId('update-message');
+  const button = byId('install-update');
+  let installing;
+  let requestedAt;
+  let lastError;
+
+  async function refresh() {
+    try {
+      const state = await api('/api/updates');
+      if (state.version !== installed) {
+        location.reload();
+        return;
+      }
+      button.hidden = !state.available || Boolean(installing);
+      banner.hidden = !state.available && !state.error && !installing;
+      if (installing && state.state === 'idle' && state.error) {
+        installing = undefined;
+        button.hidden = !state.available;
+      }
+      if (installing) {
+        message.textContent = state.state === 'restart' ? 'Kirche Live startet neu …' :
+          `Update auf v${installing} wird geladen und geprüft …`;
+      } else {
+        message.textContent = lastError || state.error || (state.available ? `Update auf v${state.available} verfügbar` : '');
+        button.dataset.version = state.available || '';
+      }
+    } catch {
+      if (installing) message.textContent = Date.now() - requestedAt > 180_000
+        ? 'Der Server ist noch nicht erreichbar. Prüfe das Serverfenster.'
+        : 'Warte auf den Neustart von Kirche Live …';
+    }
+    setTimeout(refresh, installing ? 1500 : 15_000);
+  }
+
+  button.onclick = async () => {
+    if (!authorization()) {
+      lastError = 'Entsperre zuerst die Technik, um das Update zu installieren.';
+      message.textContent = lastError;
+      byId('password').focus();
+      return;
+    }
+    lastError = undefined;
+    button.disabled = true;
+    try {
+      await api('/api/updates', { method: 'POST', headers: { Authorization: authorization() } });
+      installing = button.dataset.version;
+      requestedAt = Date.now();
+      button.hidden = true;
+      message.textContent = `Update auf v${installing} wird vorbereitet …`;
+    } catch (error) {
+      lastError = error.message;
+      message.textContent = lastError;
+    } finally {
+      button.disabled = false;
+    }
+  };
+  refresh();
+}
+
 async function operator() {
   const config = await api('/api/config');
   const settings = byId('settings');
@@ -98,6 +159,9 @@ async function operator() {
   const selected = new Set(['en', 'fr', 'uk']);
 
   byId('operator').hidden = false;
+  if (config.canUpdate && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+    showDesktopUpdates(config.version, () => authorization);
+  }
   if (config.shareUrl) showShare(config.shareUrl, '/api/live/qr');
   function showProviders() {
     const speechName = speechProvider.selectedOptions[0]?.textContent || config.sttName;

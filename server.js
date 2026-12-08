@@ -13,6 +13,7 @@ import { languages, sourceLanguages } from './public/languages.js';
 import { audioSampleRate, maxClipSeconds } from './public/segments.js';
 import { openSessions } from './session-store.js';
 import { meetingProtocol } from './meeting-protocol.js';
+import { applyDesktopUpdate, desktopUpdate } from './desktop-update.js';
 
 const maxAudioBytes = 44 + audioSampleRate * 2 * maxClipSeconds;
 const sessionIdleMs = 90_000;
@@ -96,7 +97,7 @@ function expireAudience(audience, now) {
   }
 }
 
-export function buildServer(env = process.env, providers, credentialsFile, sessionsFile) {
+export function buildServer(env = process.env, providers, credentialsFile, sessionsFile, update, version) {
   const sessions = sessionsFile ? openSessions(sessionsFile) : undefined;
   const canConfigureProviders = Boolean(credentialsFile && (env.OPERATOR_PASSWORD || '').length >= 16);
   let credentials = credentialsFile ? readCredentials(credentialsFile) : {};
@@ -125,6 +126,9 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
   const publicUrl = env.PUBLIC_URL ? new URL(env.PUBLIC_URL).origin : null;
   let room;
   let comparing = false;
+  let writing = 0;
+  let restarting = false;
+  const meetingRecordings = new Map();
   const listeners = new Set();
 
   function activeLanguages(current) {
@@ -221,7 +225,7 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     const options = values => Object.entries(values || {}).map(([id, provider]) => ({ id, name: provider.name }));
     return {
       demo, allowedLanguages, maxMinutes, publicUrl, canConfigureProviders,
-      needsProviderSetup: !providers, sessionArchive: Boolean(sessions),
+      needsProviderSetup: !providers, sessionArchive: Boolean(sessions), canUpdate: Boolean(update), version,
       sttName: providers?.sttName, sttOptions: options(providers?.speechOptions),
       mtName: providers?.mtName, mtOptions: options(providers?.translationOptions),
       canCompare: Boolean(providers?.compare), canSynthesize: Boolean(providers?.synthesize),
@@ -274,6 +278,55 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     return { transcribe: speechOptions[sttProvider]?.run || providers.transcribe, translate: translationOptions[mtProvider]?.run || providers.translate };
   }
 
+  function localRequest(request) {
+    const local = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || '');
+    const forwarded = Object.keys(request.headers).some(name => name === 'forwarded' || name.startsWith('x-forwarded-'));
+    return local && !forwarded && ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress);
+  }
+
+  function sameOrigin(request) {
+    return request.headers['sec-fetch-site'] !== 'cross-site' &&
+      (!request.headers.origin || request.headers.origin === 'http://' + request.headers.host);
+  }
+
+  function canRestart() {
+    const now = Date.now();
+    for (const [id, expires] of meetingRecordings) if (expires <= now) meetingRecordings.delete(id);
+    return !restarting && !writing && !comparing && !meetingRecordings.size &&
+      !(room && (!room.persistent || room.recording || room.busy || room.guestSpeechJobs));
+  }
+
+  async function updates(request, response, path) {
+    const method = request.method;
+    if (path === '/api/updates/health' && method === 'GET' && env.KIRCHE_UPDATE_HEALTH &&
+        request.headers.authorization === 'Bearer ' + env.KIRCHE_UPDATE_HEALTH) {
+      return json(response, 200, { version });
+    }
+    if (!update || !localRequest(request) || !sameOrigin(request)) throw new HttpError(404, 'Hier sind keine Updates verfügbar.');
+    if (path === '/api/updates' && method === 'GET') return json(response, 200, await update.status());
+    if (path !== '/api/updates' || method !== 'POST') throw new HttpError(405, 'Methode nicht erlaubt.');
+    auth(request);
+    if (!canRestart()) throw new HttpError(409, 'Stoppe zuerst die Aufnahme oder warte, bis die Verarbeitung abgeschlossen ist.');
+    const current = await update.status();
+    if (current.state !== 'idle' || !current.available) throw new HttpError(409, 'Im Moment kann kein Update installiert werden.');
+    void update.install({
+      canRestart,
+      reserveRestart() {
+        if (!canRestart()) return false;
+        restarting = true;
+        return true;
+      },
+      releaseRestart() { restarting = false; },
+      host: env.HOST || '127.0.0.1',
+      port: server.address().port,
+      onRestart() {
+        server.close();
+        server.closeAllConnections();
+      },
+    }).catch(error => console.error('Update:', error.message));
+    return json(response, 202, {});
+  }
+
   async function handle(request, response) {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -283,17 +336,18 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     const path = new URL(request.url, 'http://localhost').pathname;
     const method = request.method;
     if (path === '/protocol' || path === '/api/meetings' || path.startsWith('/api/meetings/')) {
-      const address = request.socket.remoteAddress;
-      const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || '');
-      const forwarded = Object.keys(request.headers).some(name => name === 'forwarded' || name.startsWith('x-forwarded-'));
-      if (!meetings || !localHost || forwarded || !['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(address)) {
-        throw new HttpError(404, 'Diese Ansicht ist nur am Gastgebergerät verfügbar.');
-      }
+      if (!meetings || !localRequest(request)) throw new HttpError(404, 'Diese Ansicht ist nur am Gastgebergerät verfügbar.');
       if (path !== '/protocol') {
         auth(request);
-        if (request.headers['sec-fetch-site'] === 'cross-site' ||
-            (request.headers.origin && request.headers.origin !== 'http://' + request.headers.host)) {
-          throw new HttpError(403, 'Öffne das Protokoll über localhost auf dem Gastgebergerät.');
+        if (!sameOrigin(request)) throw new HttpError(403, 'Öffne das Protokoll über localhost auf dem Gastgebergerät.');
+        if (path === '/api/meetings/recording' && method === 'POST') {
+          const { id, active } = await parseInput(request);
+          if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || typeof active !== 'boolean') {
+            throw new HttpError(400, 'Ungültige Aufnahme.');
+          }
+          if (active) meetingRecordings.set(id, Date.now() + 120_000);
+          else meetingRecordings.delete(id);
+          return json(response, 200, {});
         }
         return meetings(request, response, path);
       }
@@ -726,12 +780,18 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
   }
 
   const server = createServer({ requestTimeout: 20_000, headersTimeout: 10_000 }, (request, response) => {
-    handle(request, response).catch(error => {
+    const path = request.url?.split('?')[0];
+    const isUpdate = path === '/api/updates' || path === '/api/updates/health';
+    const mutation = !isUpdate && !['GET', 'HEAD'].includes(request.method);
+    if (mutation && restarting) return json(response, 503, { error: 'Kirche Live startet neu.' });
+    if (mutation) writing++;
+    const operation = isUpdate ? updates(request, response, path) : handle(request, response);
+    operation.catch(error => {
       if (response.destroyed) return;
       if (response.headersSent) return response.end();
       if (!error.status) console.error('Anfrage fehlgeschlagen:', error.name);
       json(response, error.status || 500, { error: error.status ? error.message : 'Die Anfrage konnte nicht abgeschlossen werden.' });
-    });
+    }).finally(() => { if (mutation) writing--; });
   });
   server.on('close', () => {
     clearInterval(timer);
@@ -742,7 +802,12 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
 }
 
 const executable = isSea();
-if (executable || (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)) {
+if (executable && process.argv[2] === '--apply-update') {
+  readFile(process.argv[3], 'utf8').then(JSON.parse).then(applyDesktopUpdate).catch(error => {
+    console.error('Update:', error.message);
+    process.exitCode = 1;
+  });
+} else if (executable || (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)) {
   if (executable) {
     try {
       loadEnvFile(join(dirname(process.execPath), '.env'));
@@ -755,7 +820,9 @@ if (executable || (process.argv[1] && import.meta.url === pathToFileURL(process.
   const host = process.env.HOST || '127.0.0.1';
   const root = executable ? dirname(process.execPath) : process.cwd();
   const credentialsFile = join(root, '.env.provider-credentials.json');
-  const server = buildServer(process.env, undefined, credentialsFile, join(root, '.kirche-live', 'sessions.sqlite'));
+  const version = executable ? getAsset('release-version', 'utf8') : undefined;
+  const update = executable ? desktopUpdate({ executable: process.execPath, version, publicKey: getAsset('update-public.pem', 'utf8') }) : undefined;
+  const server = buildServer(process.env, undefined, credentialsFile, join(root, '.kirche-live', 'sessions.sqlite'), update, version);
   server.on('error', error => {
     console.error(error.code === 'EADDRINUSE'
       ? `Port ${port} ist bereits belegt. Beende den anderen Server oder ändere PORT in .env.`
@@ -781,5 +848,9 @@ if (executable || (process.argv[1] && import.meta.url === pathToFileURL(process.
       ...(process.env.OPERATOR_PASSWORD || (process.env.APP_MODE && process.env.APP_MODE !== 'demo') ? [] : ['  Demo-Kennwort           demo']),
       '  Server beenden          Strg+C',
     ].join('\n'));
+    update?.check()?.then(async () => {
+      const { available } = await update.status();
+      if (available) console.log(`  Update auf v${available}. Öffne die Technikansicht zum Installieren.`);
+    });
   });
 }

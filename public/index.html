@@ -31,6 +31,10 @@
   <main>
     <p id="fatal" class="alert" role="alert" hidden></p>
     <section id="operator" hidden>
+      <section class="card monitor desktop-update" id="desktop-update" hidden>
+        <p id="update-message" role="status"></p>
+        <button type="button" id="install-update" hidden>Update installieren</button>
+      </section>
       <form id="operator-login" class="card operator-login">
         <label for="password">Kennwort der Technik</label>
         <input id="password" type="password" autocomplete="current-password" required maxlength="256">

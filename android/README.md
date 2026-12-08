@@ -19,7 +19,7 @@ MAI und kompatible Transkriptionsanbieter verarbeiten in der App WAV-Abschnitte 
 
 ## Als Gastgeber starten
 
-1. Lade `kirche-live-android.apk` unter **Assets** auf der Seite [GitHub Releases](https://github.com/risajef/kirche-live/releases/latest) herunter und installiere sie. Die Test-APK ist für Android 8 oder neuer gebaut und mit einem Debug-Schlüssel signiert. Wenn eine frühere Testversion wegen einer anderen Signatur nicht aktualisiert werden kann, deinstalliere diese vor der Installation.
+1. Lade `kirche-live-android.apk` unter **Assets** auf der Seite [GitHub Releases](https://github.com/risajef/kirche-live/releases/latest) herunter und installiere sie. Die Release-APK ist für Android 8 oder neuer gebaut und verwendet den dauerhaften Release-Schlüssel. Beim Start zeigt die App neuere stabile Versionen an. Mit **Herunterladen** öffnest du die APK auf GitHub. Danach bestätigt und installiert Android die Aktualisierung.
 2. Konfiguriere beide Anbieter in den Cloud-Einstellungen und speichere die Einträge. Für MAI und Azure Translator werden separate Schlüssel verwendet.
 3. Verbinde alle Geräte mit demselben WLAN. Das Gastgeber-Handy benötigt Internetzugang für die APIs. Das WLAN muss IPv4 und direkte Verbindungen zwischen Geräten zulassen.
 4. Wähle bis zu drei Zielsprachen und tippe auf **Raum starten**. Erlaube den Mikrofonzugriff und lass die App geöffnet. Sie hält das Display wach und beendet den Raum, wenn du sie verlässt.

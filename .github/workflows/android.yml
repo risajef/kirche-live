@@ -8,6 +8,11 @@ on:
     paths: ['android/**', '.github/workflows/android.yml']
   workflow_dispatch:
   workflow_call:
+    secrets:
+      ANDROID_RELEASE_KEYSTORE:
+        required: true
+      ANDROID_RELEASE_PASSWORD:
+        required: true
 
 permissions:
   contents: read
@@ -27,13 +32,38 @@ jobs:
         with:
           packages: 'platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: false
-      - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Build Android
         working-directory: android
-      - name: Verify APK and guest assets
+        shell: bash
         run: |
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk
-          unzip -t android/app/build/outputs/apk/debug/app-debug.apk 'assets/guest/*' 'assets/meeting/*'
-          cp android/app/build/outputs/apk/debug/app-debug.apk kirche-live-android.apk
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            export KIRCHE_BUILD_VERSION="${GITHUB_REF_NAME#v}"
+            ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+          else
+            ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          fi
+      - name: Sign release APK
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          ANDROID_RELEASE_KEYSTORE: ${{ secrets.ANDROID_RELEASE_KEYSTORE }}
+          ANDROID_RELEASE_PASSWORD: ${{ secrets.ANDROID_RELEASE_PASSWORD }}
+        run: |
+          key="$RUNNER_TEMP/kirche-live-android.p12"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE" | base64 --decode > "$key"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+            --ks "$key" --ks-type PKCS12 --ks-key-alias kirche-live --ks-pass env:ANDROID_RELEASE_PASSWORD \
+            --out kirche-live-android.apk android/app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Verify APK and guest assets
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            cp android/app/build/outputs/apk/debug/app-debug.apk kirche-live-android.apk
+          fi
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs kirche-live-android.apk
+          unzip -t kirche-live-android.apk 'assets/guest/*' 'assets/meeting/*'
       - uses: actions/upload-artifact@v4
         with:
           name: kirche-live-android

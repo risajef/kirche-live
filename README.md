@@ -17,6 +17,12 @@ Das Serverfenster zeigt dir die Adressen. Öffne [die Technikansicht](http://loc
 
 Für den Live-Betrieb kopiere `config.env.example` im selben Ordner wie das Programm zu `.env` und ergänze die Zugangsdaten wie unten beschrieben. Das Programm liest die Datei neben seiner ausführbaren Datei. Standardmäßig ist es nur auf dem Rechner erreichbar, auf dem es läuft. Für Gäste im selben WLAN setze `HOST=0.0.0.0` und starte den Server neu. Die angezeigte WLAN-Adresse mit `/listen` ist für die Gäste. Die Technik verwendet weiterhin `localhost`. Wenn du einen HTTPS-Reverse-Proxy betreibst, setze `PUBLIC_URL` auf dessen Adresse.
 
+### Updates
+
+Starte das Programm aus einem Ordner, in dem dein Benutzer Schreibrechte hat. Bei einer neueren stabilen GitHub-Version erscheint **Update installieren** in der lokalen Technikansicht. Die Technik muss entsperrt sein. Während einer Aufnahme oder Verarbeitung bleibt die bisherige Version aktiv. Kirche Live verifiziert das Update, ersetzt die Programmdatei und startet den Server an derselben Adresse. Wenn die neue Programmversion den Starttest nicht besteht, stellt der Helfer die vorige wieder her. Einstellungen und Sitzungsdaten bleiben im bisherigen Ordner. Auf Android führt der Hinweis in der App zur neuen APK auf GitHub.
+
+Der erste Build mit dieser Funktion wird einmal manuell installiert. [OpenSpec](openspec/specs/app-updates/spec.md)
+
 ### Executables selbst bauen
 
 Auf Windows x64 oder Linux x64 mit einer Node.js-26-Distribution:

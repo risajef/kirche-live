@@ -38,3 +38,14 @@ KIRCHE LIVE AUF WINDOWS UND LINUX
    auf Knopfdruck, nachdem die Aufnahme lokal gespeichert ist.
 
 Weitere Einstellungen stehen in config.env.example.
+
+6. Updates installieren
+
+   Wenn GitHub eine neuere stabile Version anbietet, erscheint in der
+   lokalen Technikansicht „Update installieren“. Entsperre die Technik
+   und klicke auf den Knopf. Kirche Live lädt die passende Version,
+   prüft sie und startet den Server im bisherigen Ordner neu. Warte bei
+   laufender Aufnahme oder Verarbeitung bis diese abgeschlossen ist.
+
+   Starte Kirche Live aus einem Ordner, in dem dein Benutzer schreiben
+   darf. .env, Zugangsdaten und Sitzungsdaten bleiben dort gespeichert.

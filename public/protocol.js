@@ -8,6 +8,25 @@ let audioUrl;
 let recording;
 let pendingAudio;
 let busy = false;
+let recordingLease;
+let renewal;
+
+async function startRecordingLease() {
+  if (localToken) return;
+  const id = crypto.randomUUID();
+  const send = active => api('/recording', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, active }) });
+  await send(true);
+  recordingLease = () => send(false).catch(() => {});
+  renewal = setInterval(() => send(true).catch(() => {}), 15_000);
+}
+
+async function endRecordingLease() {
+  clearInterval(renewal);
+  const release = recordingLease;
+  recordingLease = undefined;
+  await release?.();
+}
 
 async function api(path = '', options = {}, audio = false) {
   const response = await fetch('/api/meetings' + path, {
@@ -25,6 +44,10 @@ function availability() {
     byId(id).disabled = busy || Boolean(recording);
   }
   for (const input of byId('turns').querySelectorAll('input, button')) input.disabled = busy || Boolean(recording);
+  if (pendingAudio) {
+    byId('record').disabled = true;
+    byId('upload').disabled = true;
+  }
   byId('stop').hidden = !recording;
   byId('record').hidden = Boolean(recording);
   byId('retry').hidden = !pendingAudio;
@@ -193,6 +216,7 @@ async function uploadPending() {
     method: 'POST', headers: { 'Content-Type': type }, body: audio,
   });
   pendingAudio = undefined;
+  await endRecordingLease();
   show(saved);
   await archive(saved.id);
   status.textContent = 'Aufnahme gespeichert. Starte die Sprecherzuordnung, wenn du bereit bist.';
@@ -243,9 +267,11 @@ byId('record').onclick = () => {
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
       throw new Error('Öffne das Protokoll auf dem Gastgebergerät über localhost oder importiere eine Audiodatei.');
     }
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false } });
+    await startRecordingLease();
+    let stream;
     let context;
     try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false } });
       context = new AudioContext({ sampleRate: 16000 });
       await context.audioWorklet.addModule('/meeting-capture.js');
       const node = new AudioWorkletNode(context, 'meeting-capture', { outputChannelCount: [1] });
@@ -266,7 +292,8 @@ byId('record').onclick = () => {
       recording = { title, stream, node, context, timer, done, parts, bytes: () => bytes };
       status.textContent = 'Aufnahme läuft …';
     } catch {
-      stream.getTracks().forEach(track => track.stop());
+      stream?.getTracks().forEach(track => track.stop());
+      await endRecordingLease();
       if (context) await context.close();
       throw new Error('Das Mikrofon konnte nicht gestartet werden. Prüfe die Browserberechtigungen.');
     }
@@ -288,7 +315,10 @@ function stopRecording() {
       current.stream.getTracks().forEach(track => track.stop());
       await current.context.close();
     }
-    if (!current.bytes()) throw new Error('Die Aufnahme enthält kein Audio.');
+    if (!current.bytes()) {
+      await endRecordingLease();
+      throw new Error('Die Aufnahme enthält kein Audio.');
+    }
     pendingAudio = { title: current.title, type: 'audio/wav', audio: wav(current.parts, current.bytes()) };
     await uploadPending();
   });

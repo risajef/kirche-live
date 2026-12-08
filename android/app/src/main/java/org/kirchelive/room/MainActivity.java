@@ -2,6 +2,7 @@ package org.kirchelive.room;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
@@ -13,6 +14,7 @@ import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -57,6 +59,8 @@ public final class MainActivity extends Activity {
     private Button settings;
     private Button compare;
     private Button meeting;
+    private Button releaseNotice;
+    private Call releaseCheck;
     private MeetingDialog meetingDialog;
     private AlertDialog comparison;
     private Session session;
@@ -103,6 +107,26 @@ public final class MainActivity extends Activity {
         TextView title = text("Kirche Live", 38);
         title.setTypeface(Typeface.SERIF);
         layout.addView(title);
+        releaseNotice = new Button(this);
+        releaseNotice.setVisibility(View.GONE);
+        layout.addView(releaseNotice);
+        releaseCheck = ReleaseUpdate.check(BuildConfig.VERSION_NAME, release -> handler.post(() -> {
+            if (isDestroyed() || isFinishing()) return;
+            releaseNotice.setText("Update auf v" + release.version() + " verfügbar");
+            releaseNotice.setVisibility(View.VISIBLE);
+            releaseNotice.setEnabled(session == null);
+            releaseNotice.setOnClickListener(view -> new AlertDialog.Builder(this)
+                    .setTitle("Kirche Live v" + release.version())
+                    .setMessage("Lade die neue APK von GitHub herunter und öffne sie zur Installation.")
+                    .setPositiveButton("Herunterladen", (dialog, button) -> {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(release.url())));
+                        } catch (ActivityNotFoundException error) {
+                            status.setText("Zum Herunterladen wird ein Browser benötigt.");
+                        }
+                    })
+                    .setNegativeButton("Später", null).show());
+        }));
         layout.addView(text("Tischdolmetscher · Schweizerdeutsch", 17));
         addGap(layout, 16);
         backendSettings = new BackendSettings(this);
@@ -428,6 +452,7 @@ public final class MainActivity extends Activity {
         choices.values().forEach(box -> box.setEnabled(!busy));
         settings.setEnabled(!busy);
         compare.setEnabled(!busy);
+        releaseNotice.setEnabled(!busy);
         meeting.setEnabled(!busy);
         if (busy) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -456,6 +481,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (releaseCheck != null) releaseCheck.cancel();
         if (meetingDialog != null) meetingDialog.close();
         super.onDestroy();
     }

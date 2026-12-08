@@ -14,6 +14,9 @@ concurrency:
 jobs:
   android:
     uses: ./.github/workflows/android.yml
+    secrets:
+      ANDROID_RELEASE_KEYSTORE: ${{ secrets.ANDROID_RELEASE_KEYSTORE }}
+      ANDROID_RELEASE_PASSWORD: ${{ secrets.ANDROID_RELEASE_PASSWORD }}
 
   desktop:
     uses: ./.github/workflows/executables.yml
@@ -24,6 +27,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -41,6 +48,17 @@ jobs:
           unzip -t release/kirche-live-android.apk
           unzip -t release/kirche-live-windows-x64.zip
           tar -tzf release/kirche-live-linux-x64.tar.gz
+      - name: Sign desktop update payloads
+        env:
+          DESKTOP_UPDATE_SIGNING_KEY: ${{ secrets.DESKTOP_UPDATE_SIGNING_KEY }}
+        run: |
+          key="$RUNNER_TEMP/kirche-live-update.pem"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          printf '%s\n' "$DESKTOP_UPDATE_SIGNING_KEY" > "$key"
+          tar -xzf release/kirche-live-linux-x64.tar.gz -C "$RUNNER_TEMP" kirche-live
+          node scripts/sign-desktop-update.js "${GITHUB_REF_NAME#v}" "$key" release \
+            "$RUNNER_TEMP/kirche-live" artifacts/kirche-live-windows-x64/kirche-live.exe
       - name: Upload and publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -51,6 +69,10 @@ jobs:
             release/kirche-live-android.apk
             release/kirche-live-windows-x64.zip
             release/kirche-live-linux-x64.tar.gz
+            release/kirche-live-update-linux-x64.gz
+            release/kirche-live-update-windows-x64.gz
+            release/kirche-live-update.json
+            release/kirche-live-update.json.sig
           )
 
           if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null); then
@@ -60,13 +82,13 @@ jobs:
             fi
           else
             cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
-          - **Android 8 or newer**. Install the APK on the host phone. Set the cloud providers and API keys in the app before starting a room. The APK is debug-signed for testing.
+          - **Android 8 or newer**. Install the APK on the host phone. Set the cloud providers and API keys in the app before starting a room. The APK uses the Kirche Live release signing key.
           - **Windows x64**. Extract the ZIP and run `kirche-live.exe`. The executable is unsigned.
           - **Linux x64**. Extract the `.tar.gz` and run `./kirche-live` on a glibc-based distribution.
 
           Use the app’s translation comparison to test Azure Translator against a configurable LLM. All platforms support a configurable OpenAI-compatible transcription endpoint.
 
-          On Windows and Linux, open the operator or private meeting URL printed in the server window. See `START.txt` for LAN setup.
+          On Windows and Linux, open the operator or private meeting URL printed in the server window. See `START.txt` for LAN setup. Later updates can be installed in the local operator view.
           EOF
             gh release create "$tag" --verify-tag --draft --title "Kirche Live $tag" \
               --notes-file "$RUNNER_TEMP/release-notes.md"

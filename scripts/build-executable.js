@@ -64,6 +64,12 @@ try {
       .filter(file => file.isFile())
       .map(file => [file.name, join(publicDir, file.name)]),
   );
+  const packageInfo = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  const version = process.env.KIRCHE_BUILD_VERSION || packageInfo.version;
+  if (!/^\d{1,4}\.\d{1,3}\.\d{1,3}$/.test(version)) throw new Error('Ungültige Build-Version.');
+  assets['release-version'] = join(temp, 'release-version');
+  assets['update-public.pem'] = join(root, 'desktop-update-public.pem');
+  await writeFile(assets['release-version'], version);
   const name = `kirche-live${binarySuffix}`;
   const executable = join(temp, name);
   const config = join(temp, 'sea.json');

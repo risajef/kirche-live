@@ -2,15 +2,28 @@ plugins {
     id 'com.android.application' version '8.13.0'
 }
 
+def releaseVersion = System.getenv('KIRCHE_BUILD_VERSION') ?: new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+if (!(releaseVersion ==~ /[0-9]{1,4}\.[0-9]{1,3}\.[0-9]{1,3}/)) {
+    throw new GradleException('Ungültige Build-Version.')
+}
+def numbers = releaseVersion.tokenize('.').collect { it as Integer }
+def releaseCode = numbers[0] * 1_000_000L + numbers[1] * 1_000L + numbers[2]
+if (releaseCode < 5 || releaseCode > 2_100_000_000) {
+    throw new GradleException('Die Build-Version liegt ausserhalb von Android versionCode.')
+}
+
 android {
+    buildFeatures {
+        buildConfig true
+    }
     namespace 'org.kirchelive.room'
     compileSdk 35
     defaultConfig {
         applicationId 'org.kirchelive.room'
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName '0.4.0'
+        versionCode(releaseCode.intValue())
+        versionName(releaseVersion)
         ndk {
             abiFilters 'arm64-v8a', 'x86_64', 'armeabi-v7a'
         }

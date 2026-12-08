@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temp = await mkdtemp(join(tmpdir(), 'kirche live test-'));
@@ -25,6 +26,9 @@ try {
     'PORT=0',
     'PUBLIC_URL=https://kirche-live.example',
   ].join('\n'));
+  await assert.rejects(promisify(execFile)(executable, ['--apply-update', join(temp, 'missing-job.json')], {
+    cwd: temp, timeout: 5000,
+  }), error => error.stderr.includes('ENOENT') && !error.killed);
   const overrides = new Set(['APP_MODE', 'HOST', 'PORT', 'PUBLIC_URL', 'OPERATOR_PASSWORD']);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !overrides.has(key.toUpperCase())));
   child = spawn(executable, { cwd: temp, env, stdio: ['ignore', 'pipe', 'inherit'] });
@@ -51,8 +55,10 @@ try {
   const request = (path, options) => fetch(`http://127.0.0.1:${port}${path}`, {
     ...options, signal: AbortSignal.timeout(5000),
   });
-  const { demo, publicUrl } = await (await request('/api/config')).json();
+  const { demo, publicUrl, version, canUpdate } = await (await request('/api/config')).json();
   assert.equal(demo, true);
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  assert.equal(canUpdate, true);
   assert.equal(publicUrl, 'https://kirche-live.example');
   for (const [path, expected] of [
     ['/', /<title>Kirche Live<\/title>/],
