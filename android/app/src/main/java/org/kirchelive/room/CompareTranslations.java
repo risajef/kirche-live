@@ -21,7 +21,9 @@ import java.util.Map;
 final class CompareTranslations {
     static AlertDialog show(Activity activity, OnlineServices online, JSONObject configuration, Map<String, String> targets) {
         var azure = BackendSettings.translator(configuration, BackendSettings.TranslatorProvider.AZURE);
-        var llm = BackendSettings.translator(configuration, BackendSettings.TranslatorProvider.LLM);
+        var llm = BackendSettings.profile(configuration) == BackendSettings.Profile.OPENAI
+                ? BackendSettings.selection(configuration).translator()
+                : BackendSettings.translator(configuration, BackendSettings.TranslatorProvider.LLM);
         ScrollView scroll = new ScrollView(activity);
         LinearLayout form = new LinearLayout(activity);
         form.setOrientation(LinearLayout.VERTICAL);

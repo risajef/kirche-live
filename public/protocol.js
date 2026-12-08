@@ -10,6 +10,7 @@ let audioUrl;
 let recording;
 let pendingAudio;
 let busy = false;
+let meetingProvider = { liveProvider: 'Azure Speech', precisionProvider: 'Azure Speech', diarization: true };
 const renderedLiveTurns = new Set();
 let recordingLease;
 let renewal;
@@ -81,6 +82,16 @@ async function archive(activeId) {
 
 async function unlock(password) {
   authorization = password;
+  if (localToken) {
+    meetingProvider = await api('/preferences');
+    byId('provider-info').textContent = `Privates Protokoll auf diesem Gerät. Für Live-Text wird Audio während der Aufnahme an ${meetingProvider.liveProvider} gesendet. Präzise verarbeitet ${meetingProvider.precisionProvider} erst auf Anfrage.`;
+    if (!meetingProvider.diarization) {
+      byId('provider-info').textContent += ' Für die automatische Sprecherzuordnung kann Azure in den erweiterten Einstellungen gewählt werden.';
+      byId('analyze').textContent = 'Transkript erstellen';
+      byId('live-help').textContent = 'Für das vollständige Transkript nach der Aufnahme «Transkript erstellen» wählen.';
+      byId('mode').options[0].textContent = 'Präzise · Transkript nach der Aufnahme erstellen';
+    }
+  }
   await archive();
   byId('login').hidden = true;
   byId('workspace').hidden = false;
@@ -252,7 +263,9 @@ async function finishCapture(id) {
   await endRecordingLease();
   show(saved);
   await archive(id);
-  status.textContent = 'Aufnahme gespeichert. Starte die Sprecherzuordnung, wenn du bereit bist.';
+  status.textContent = meetingProvider.diarization
+    ? 'Aufnahme gespeichert. Starte die Sprecherzuordnung, wenn du bereit bist.'
+    : 'Aufnahme gespeichert. Starte das vollständige Transkript, wenn du bereit bist.';
 }
 
 byId('upload').onclick = () => {
@@ -436,8 +449,8 @@ byId('analyze').onclick = () => run(async () => {
   const notes = byId('notes').value;
   show(await api('/' + meeting.id + '/analyze', { method: 'POST' }));
   byId('notes').value = notes;
-  status.textContent = 'Sprecherzuordnung abgeschlossen.';
-}, 'MAI-Transcribe 2.5 analysiert die Aufnahme …');
+  status.textContent = meetingProvider.diarization ? 'Sprecherzuordnung abgeschlossen.' : 'Transkript erstellt.';
+}, `${meetingProvider.precisionProvider} analysiert die Aufnahme …`);
 
 byId('save').onclick = () => run(async () => {
   show(await api('/' + meeting.id, {

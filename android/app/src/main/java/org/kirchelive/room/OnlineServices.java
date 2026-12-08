@@ -67,6 +67,10 @@ final class OnlineServices {
         this.deepLEndpoint = deepLEndpoint;
     }
 
+    byte[] narrate(BackendSettings.Narration config, String text, String language) throws IOException {
+        return OpenAINarration.speak(client, HttpUrl.get("https://api.openai.com/v1/realtime"), config, text, language);
+    }
+
     WebSocket speech(String key, SpeechEvents events) {
         Request request = new Request.Builder().url(speechEndpoint).header("X-API-Key", key).build();
         return client.newWebSocket(request, new WebSocketListener() {
@@ -110,18 +114,33 @@ final class OnlineServices {
 
     Call transcribe(BackendSettings.Speech config, byte[] wav, BiConsumer<String, String> result) {
         if (config.provider() == BackendSettings.SpeechProvider.AZURE) return transcribeMai(config, wav, result);
-        if (config.provider() != BackendSettings.SpeechProvider.COMPATIBLE) {
-            throw new IllegalArgumentException("Der Anbieter benötigt einen Live-Stream.");
-        }
-
         var endpoint = config.endpoint();
-        MultipartBody.Builder form = new MultipartBody.Builder().setType(MultipartBody.FORM)
-                .addFormDataPart("model", endpoint.model())
-                .addFormDataPart("file", "clip.wav", RequestBody.create(wav, MediaType.get("audio/wav")));
-        if (!config.locale().isEmpty()) form.addFormDataPart("language", config.locale());
-        Request request = compatibleRequest(endpoint, endpoint.route("audio", "transcriptions"))
-                .post(form.build()).build();
+        if (endpoint == null) throw new IllegalArgumentException("Der Anbieter benötigt einen Live-Stream.");
+        RequestBody audio = RequestBody.create(wav, MediaType.get("audio/wav"));
+        Request request = transcriptionRequest(endpoint, audio, "clip.wav", config.locale(),
+                config.provider() == BackendSettings.SpeechProvider.OPENAI);
         return request(request, endpoint.model(), json -> new JSONObject(json).getString("text").trim(), result);
+    }
+
+    private static Request transcriptionRequest(BackendSettings.Endpoint endpoint, RequestBody audio, String filename,
+                                                String locale, boolean openai) {
+        var form = new MultipartBody.Builder().setType(MultipartBody.FORM)
+                .addFormDataPart("model", endpoint.model()).addFormDataPart("file", filename, audio);
+        if (!locale.isEmpty()) form.addFormDataPart(openai && endpoint.model().startsWith("gpt-transcribe") ? "languages[]" : "language", locale);
+        return compatibleRequest(endpoint, endpoint.route("audio", "transcriptions")).post(form.build()).build();
+    }
+
+    JSONArray openaiMeetingTranscription(BackendSettings.Endpoint endpoint, File audio, String type)
+            throws IOException, JSONException {
+        Request request = transcriptionRequest(endpoint, RequestBody.create(audio, MediaType.get(type)), audio.getName(), "", true);
+        var meetingClient = client.newBuilder().readTimeout(120, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build();
+        try (Response response = meetingClient.newCall(request).execute()) {
+            if (!response.isSuccessful() || response.body() == null) throw new IOException("OpenAI HTTP " + response.code());
+            String text = new JSONObject(response.body().string()).getString("text").trim();
+            JSONArray turns = new JSONArray();
+            if (!text.isEmpty()) turns.put(new JSONObject().put("text", text).put("speaker", "Unbekannt").put("start", 0));
+            return turns;
+        }
     }
 
     Call transcribeMai(BackendSettings.Speech config, byte[] wav, BiConsumer<String, String> result) {

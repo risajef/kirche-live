@@ -31,7 +31,13 @@ final class BackendSettings {
 
     static final String OPENAI_BASE = "https://api.openai.com/v1";
 
-    enum SpeechProvider { SUISSE, AZURE, COMPATIBLE }
+    static final String OPENAI_TRANSCRIPTION = "gpt-transcribe";
+    static final String OPENAI_TEXT = "gpt-6-luna";
+    static final String OPENAI_NARRATION = "gpt-realtime-2.1-mini";
+    static final String OPENAI_VOICE = "marin";
+
+    enum Profile { OPENAI, CUSTOM }
+    enum SpeechProvider { SUISSE, AZURE, COMPATIBLE, OPENAI }
     enum TranslatorProvider { AZURE, DEEPL, LLM }
 
     record Endpoint(String baseUrl, String model, String key, boolean azureKey) {
@@ -56,13 +62,65 @@ final class BackendSettings {
         }
     }
 
-    record Selection(Speech speech, Translator translator) {}
+    record Narration(String key, String model, String voice) {}
+    record Selection(Speech speech, Translator translator, Narration narration) {
+        Selection(Speech speech, Translator translator) { this(speech, translator, null); }
+    }
 
     BackendSettings(Context context) {
         preferences = context.getSharedPreferences("backends", Context.MODE_PRIVATE);
     }
 
+    static Profile profile(JSONObject data) {
+        return switch (data.optString("profile")) {
+            case "openai" -> Profile.OPENAI;
+            case "custom" -> Profile.CUSTOM;
+            default -> data.length() == 0 ? Profile.OPENAI : Profile.CUSTOM;
+        };
+    }
+
+    static String openaiKey(JSONObject data) {
+        if (data.has("openaiKey")) return data.optString("openaiKey");
+        for (String prefix : new String[]{"llm", "compatibleStt"}) {
+            Endpoint legacy = endpoint(data, prefix);
+            if (!legacy.azureKey() && legacy.baseUrl().replaceAll("/+$", "").equals(OPENAI_BASE) && validKey(legacy.key())) {
+                return legacy.key();
+            }
+        }
+        return "";
+    }
+
+    private static String value(JSONObject data, String name, String fallback) {
+        String configured = data.optString(name).trim();
+        return configured.isEmpty() ? fallback : configured;
+    }
+
+    static Endpoint openaiTranscription(JSONObject data) {
+        return new Endpoint(OPENAI_BASE, value(data, "openaiTranscription", OPENAI_TRANSCRIPTION), openaiKey(data), false);
+    }
+
+    static Translator meetingDraft(JSONObject data) {
+        if (profile(data) != Profile.OPENAI) return translator(data, TranslatorProvider.LLM);
+        return openaiTranslator(data, value(data, "openaiDraft", value(data, "openaiText", OPENAI_TEXT)));
+    }
+
+    static boolean openaiMeeting(JSONObject data, boolean finalAnalysis) {
+        return profile(data) == Profile.OPENAI && !(finalAnalysis && data.optBoolean("openaiAzureDiarization"));
+    }
+
+    private static Translator openaiTranslator(JSONObject data, String model) {
+        String key = openaiKey(data);
+        return new Translator(TranslatorProvider.LLM, key, "", "", false, model, new Endpoint(OPENAI_BASE, model, key, false));
+    }
+
     static Selection selection(JSONObject data) {
+        if (profile(data) == Profile.OPENAI) {
+            Endpoint speech = openaiTranscription(data);
+            return new Selection(new Speech(SpeechProvider.OPENAI, speech.key(), speech.model(), "", "", speech),
+                    openaiTranslator(data, value(data, "openaiText", OPENAI_TEXT)),
+                    new Narration(speech.key(), value(data, "openaiNarration", OPENAI_NARRATION),
+                            value(data, "openaiVoice", OPENAI_VOICE)));
+        }
         Speech speech = switch (data.optString("speech")) {
             case "azure" -> new Speech(SpeechProvider.AZURE, data.optString("azureSpeechKey"),
                     data.optString("azureModel", "MAI-Transcribe-2.5"), data.optString("azureResource"),
@@ -100,7 +158,7 @@ final class BackendSettings {
                 data.optString(prefix + "Key"), data.optBoolean(prefix + "AzureKey"));
     }
 
-    private static boolean validKey(String key) {
+    static boolean validKey(String key) {
         return key.matches("[!-~]{1,512}");
     }
 
@@ -110,7 +168,7 @@ final class BackendSettings {
         if (speech.provider() == SpeechProvider.AZURE && !speech.resource().matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")) {
             return "Trage den Azure-Speech-Ressourcennamen ein. Beispiel: kirche-speech.";
         }
-        if (speech.provider() == SpeechProvider.COMPATIBLE) {
+        if (speech.provider() == SpeechProvider.COMPATIBLE || speech.provider() == SpeechProvider.OPENAI) {
             String issue = validateEndpoint(speech.endpoint(), "Spracherkennung");
             if (!issue.isEmpty()) return issue;
             if (!speech.locale().isEmpty() && !speech.locale().matches("[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*")) {

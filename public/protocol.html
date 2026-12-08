@@ -18,7 +18,7 @@
   </header>
   <main class="meeting">
     <h1>Sitzungsprotokoll</h1>
-    <p>Privates Protokoll auf diesem Gerät. Im Live-Modus verarbeitet Azure Speech das Audio während der Aufnahme, im Präzisionsmodus erst auf Anfrage.</p>
+    <p id="meeting-provider-info">Privates Protokoll auf diesem Gerät. Im Live-Modus verarbeitet Azure Speech das Audio während der Aufnahme, im Präzisionsmodus erst auf Anfrage.</p>
     <form id="meeting-login" class="card operator-login">
       <label for="meeting-password">Kennwort der Technik</label>
       <input id="meeting-password" type="password" autocomplete="current-password" required maxlength="256">
@@ -60,7 +60,7 @@
         </div>
         <section id="meeting-live" hidden aria-label="Vorläufiges Live-Transkript">
           <h3>Vorläufiges Live-Transkript</h3>
-          <p class="fine">Für die Sprecherzuordnung nach der Aufnahme «Sprecher zuordnen» wählen.</p>
+          <p class="fine" id="meeting-live-help">Für die Sprecherzuordnung nach der Aufnahme «Sprecher zuordnen» wählen.</p>
           <ol id="meeting-live-turns"></ol>
         </section>
         <div id="meeting-turns"></div>

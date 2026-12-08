@@ -39,6 +39,8 @@ final class MeetingServer extends NanoHTTPD {
     private static final int BYTES_PER_SECOND = 32_000;
     private static final int MAXIMUM_CHUNK = 30 * BYTES_PER_SECOND;
     private static final int MAXIMUM_RECORDING = 4 * 60 * 60 * BYTES_PER_SECOND;
+    private static final int OPENAI_ANALYSIS_WINDOW = 45 * BYTES_PER_SECOND;
+    private static final long OPENAI_FILE_LIMIT = 25_000_000;
     private static final int ANALYSIS_WINDOW = 20 * 60 * BYTES_PER_SECOND;
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d+)-(\\d*)");
     private record Ticket(String id, long expires) {}
@@ -113,6 +115,13 @@ final class MeetingServer extends NanoHTTPD {
         if (path.equals("/api/meetings")) {
             if (method == Method.GET) return list();
             if (method == Method.POST) return upload(request);
+        }
+        if (path.equals("/api/meetings/preferences") && method == Method.GET) {
+            JSONObject config = settings.load();
+            return json(Response.Status.OK, new JSONObject()
+                    .put("liveProvider", BackendSettings.openaiMeeting(config, false) ? "OpenAI" : "Azure Speech")
+                    .put("precisionProvider", BackendSettings.openaiMeeting(config, true) ? "OpenAI" : "Azure Speech")
+                    .put("diarization", !BackendSettings.openaiMeeting(config, true)));
         }
         if (path.equals("/api/meetings/capture") && method == Method.POST) return createCapture(request);
         if (!matched) throw new Issue(Response.Status.NOT_FOUND, "Protokoll nicht gefunden.");
@@ -378,11 +387,25 @@ final class MeetingServer extends NanoHTTPD {
         }
     }
 
-    private JSONArray transcribe(Path file, String type, boolean diarization)
+    private JSONArray transcribe(JSONObject config, Path file, String type, boolean diarization)
             throws IOException, JSONException, GeneralSecurityException, Issue {
-        JSONObject config = settings.load();
-        String resource = config.optString("azureResource");
-        String key = config.optString("azureSpeechKey");
+        if (BackendSettings.openaiMeeting(config, diarization)) {
+            BackendSettings.Endpoint endpoint = BackendSettings.openaiTranscription(config);
+            if (!BackendSettings.validKey(endpoint.key())) {
+                throw new Issue(Response.Status.SERVICE_UNAVAILABLE, "Hinterlege einen OpenAI API-Schlüssel in den Cloud-Einstellungen.");
+            }
+            if (Files.size(file) > OPENAI_FILE_LIMIT) {
+                throw new Issue(Response.Status.PAYLOAD_TOO_LARGE, "Importiere diese ältere Aufnahme erneut, um sie in Abschnitten zu transkribieren.");
+            }
+            try {
+                return online.openaiMeetingTranscription(endpoint, file.toFile(), type);
+            } catch (IOException | JSONException error) {
+                throw new Issue(Response.Status.SERVICE_UNAVAILABLE, "OpenAI konnte das Audio nicht transkribieren. Prüfe Schlüssel und Modell.");
+            }
+        }
+        boolean override = BackendSettings.profile(config) == BackendSettings.Profile.OPENAI;
+        String resource = override ? config.optString("openaiDiarizationResource", config.optString("azureResource")) : config.optString("azureResource");
+        String key = override ? config.optString("openaiDiarizationKey", config.optString("azureSpeechKey")) : config.optString("azureSpeechKey");
         if (!resource.matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?") || !key.matches("[!-~]{1,512}")) {
             throw new Issue(Response.Status.SERVICE_UNAVAILABLE, "Hinterlege die Speech-Ressource und den Schlüssel in den Cloud-Einstellungen.");
         }
@@ -393,11 +416,11 @@ final class MeetingServer extends NanoHTTPD {
         }
     }
 
-    private JSONArray transcribeWindow(JSONObject meeting, int start, int bytes, boolean diarization)
+    private JSONArray transcribeWindow(JSONObject config, JSONObject meeting, int start, int bytes, boolean diarization)
             throws IOException, JSONException, GeneralSecurityException, Issue {
         Path temp = window(meeting, start, bytes);
         try {
-            return transcribe(temp, "audio/wav", diarization);
+            return transcribe(config, temp, "audio/wav", diarization);
         } finally {
             Files.deleteIfExists(temp);
         }
@@ -411,7 +434,7 @@ final class MeetingServer extends NanoHTTPD {
         }
         Path target = root.resolve(meeting.getString("id")).resolve("preview-" + offset + ".json");
         if (Files.isRegularFile(target)) return readTurns(target);
-        JSONArray turns = transcribeWindow(meeting, offset, bytes, false);
+        JSONArray turns = transcribeWindow(settings.load(), meeting, offset, bytes, false);
         for (int i = 0; i < turns.length(); i++) {
             JSONObject turn = turns.getJSONObject(i);
             turn.put("speaker", "Live").put("start", turn.getLong("start") + offset * 1000L / BYTES_PER_SECOND);
@@ -440,40 +463,44 @@ final class MeetingServer extends NanoHTTPD {
     }
 
     private void analyze(JSONObject meeting) throws IOException, JSONException, GeneralSecurityException, Issue {
+        JSONObject config = settings.load();
+        boolean openai = BackendSettings.openaiMeeting(config, true);
+        int windowSize = openai ? OPENAI_ANALYSIS_WINDOW : ANALYSIS_WINDOW;
+        String analysis = openai ? "analysis-openai-" + Integer.toUnsignedString(BackendSettings.openaiTranscription(config).model().hashCode()) + "-" : "analysis-";
         JSONArray turns;
         if (!meeting.optBoolean("incremental")) {
-            turns = transcribe(audio(meeting), meeting.getString("type"), true);
+            turns = transcribe(config, audio(meeting), meeting.getString("type"), true);
         } else {
             int bytes = (int) Files.size(audio(meeting)) - 44;
             if (bytes <= 0) throw new Issue(Response.Status.CONFLICT, "Diese Sitzung enthält noch kein Audio.");
             turns = new JSONArray();
-            for (int start = 0; start < bytes; start += ANALYSIS_WINDOW) {
-                int size = Math.min(ANALYSIS_WINDOW, bytes - start);
-                Path target = root.resolve(meeting.getString("id")).resolve("analysis-" + start + "-" + size + ".json");
+            for (int start = 0; start < bytes; start += windowSize) {
+                int size = Math.min(windowSize, bytes - start);
+                Path target = root.resolve(meeting.getString("id")).resolve(analysis + start + "-" + size + ".json");
                 JSONArray part;
                 if (Files.isRegularFile(target)) {
                     part = readTurns(target);
                 } else {
-                    part = transcribeWindow(meeting, start, size, true);
+                    part = transcribeWindow(config, meeting, start, size, true);
                     writeJson(target, part.toString());
                 }
                 for (int i = 0; i < part.length(); i++) {
                     JSONObject turn = part.getJSONObject(i);
                     turn.put("start", turn.getLong("start") + start * 1000L / BYTES_PER_SECOND);
-                    if (bytes > ANALYSIS_WINDOW) turn.put("speaker",
-                            "Teil " + (start / ANALYSIS_WINDOW + 1) + " · " + turn.getString("speaker"));
+                    if (bytes > windowSize) turn.put("speaker",
+                            "Teil " + (start / windowSize + 1) + " · " + turn.getString("speaker"));
                     turns.put(turn);
                 }
             }
         }
-        meeting.put("turns", turns).put("analyzed", true);
+        meeting.put("turns", turns).put("analyzed", true).put("diarized", !openai);
         save(meeting);
     }
 
     private JSONObject draft(JSONObject meeting) throws IOException, JSONException, GeneralSecurityException, Issue {
         JSONArray turns = meeting.getJSONArray("turns");
         if (turns.length() == 0) throw new Issue(Response.Status.CONFLICT, "Für den Entwurf braucht es ein Transkript.");
-        var config = BackendSettings.translator(settings.load(), BackendSettings.TranslatorProvider.LLM);
+        var config = BackendSettings.meetingDraft(settings.load());
         if (!BackendSettings.validateTranslator(config).isEmpty()) {
             throw new Issue(Response.Status.SERVICE_UNAVAILABLE, "Konfiguriere Schlüssel und Modell für das LLM in den Cloud-Einstellungen.");
         }

@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -42,31 +43,74 @@ final class BackendSettingsDialog {
         form.setPadding(padding, 0, padding, padding);
         scroll.addView(form);
 
-        Spinner speech = spinner(form, "Transkriptionsanbieter", new String[]{"Suisse Speech", "Microsoft Azure Speech", "OpenAI-kompatibel"},
+        boolean openaiSelected = BackendSettings.profile(draft) == BackendSettings.Profile.OPENAI;
+        Spinner profile = spinner(form, "Anbieter", new String[]{"OpenAI", "Individuell"}, openaiSelected ? 0 : 1);
+        LinearLayout openaiBasic = group(activity, form);
+        EditText openaiKey = field(openaiBasic, "OpenAI API-Schlüssel", BackendSettings.openaiKey(draft), true);
+        Button advancedButton = new Button(activity);
+        advancedButton.setText("Erweiterte Einstellungen");
+        form.addView(advancedButton);
+        LinearLayout advanced = group(activity, form);
+        advanced.setVisibility(View.GONE);
+        LinearLayout openai = group(activity, advanced);
+        EditText openaiTranscription = defaultField(openai, "Transkriptionsmodell", draft.optString("openaiTranscription"), BackendSettings.OPENAI_TRANSCRIPTION);
+        EditText openaiText = defaultField(openai, "Übersetzungsmodell", draft.optString("openaiText"), BackendSettings.OPENAI_TEXT);
+        EditText openaiDraft = defaultField(openai, "Modell für Protokollentwürfe", draft.optString("openaiDraft"), "Wie Übersetzungsmodell");
+        EditText openaiNarration = defaultField(openai, "Vorlesemodell (Realtime)", draft.optString("openaiNarration"), BackendSettings.OPENAI_NARRATION);
+        EditText openaiVoice = defaultField(openai, "Vorlesestimme", draft.optString("openaiVoice"), BackendSettings.OPENAI_VOICE);
+        CheckBox diarization = new CheckBox(activity);
+        diarization.setText("Azure für die Sprecherzuordnung im Protokoll verwenden");
+        diarization.setChecked(draft.optBoolean("openaiAzureDiarization"));
+        openai.addView(diarization);
+        LinearLayout azureDiarization = group(activity, openai);
+        EditText diarizationResource = field(azureDiarization, "Azure-Speech-Ressourcenname", draft.optString("openaiDiarizationResource", draft.optString("azureResource")), false);
+        EditText diarizationKey = field(azureDiarization, "Azure-Speech-Schlüssel", draft.optString("openaiDiarizationKey", draft.optString("azureSpeechKey")), true);
+        diarization.setOnCheckedChangeListener((button, checked) -> azureDiarization.setVisibility(checked ? View.VISIBLE : View.GONE));
+        azureDiarization.setVisibility(diarization.isChecked() ? View.VISIBLE : View.GONE);
+
+        LinearLayout custom = group(activity, advanced);
+        Runnable updateVisibility = () -> {
+            boolean usingOpenAI = profile.getSelectedItemPosition() == 0;
+            openaiBasic.setVisibility(usingOpenAI ? View.VISIBLE : View.GONE);
+            openai.setVisibility(usingOpenAI ? View.VISIBLE : View.GONE);
+            custom.setVisibility(usingOpenAI ? View.GONE : View.VISIBLE);
+        };
+        profile.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) { updateVisibility.run(); }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        updateVisibility.run();
+        advancedButton.setOnClickListener(view -> {
+            boolean expand = advanced.getVisibility() != View.VISIBLE;
+            advanced.setVisibility(expand ? View.VISIBLE : View.GONE);
+            advancedButton.setText(expand ? "Erweiterte Einstellungen schliessen" : "Erweiterte Einstellungen");
+        });
+
+        Spinner speech = spinner(custom, "Transkriptionsanbieter", new String[]{"Suisse Speech", "Microsoft Azure Speech", "OpenAI-kompatibel"},
                 index(SPEECH_PROVIDERS, draft.optString("speech")));
-        LinearLayout suisse = group(activity, form);
+        LinearLayout suisse = group(activity, custom);
         label(suisse, "Echtzeitmodell von Suisse Speech");
         EditText suisseKey = field(suisse, "API-Schlüssel für Suisse Speech", draft.optString("suisseKey"), true);
-        LinearLayout mai = group(activity, form);
+        LinearLayout mai = group(activity, custom);
         Spinner model = spinner(mai, "Sprachmodell", MAI_MODELS, index(MAI_MODELS, draft.optString("azureModel")));
         Spinner locale = spinner(mai, "Sprachvorgabe für MAI", new String[]{"Deutsch", "Automatische Erkennung"},
                 index(MAI_LOCALES, draft.optString("azureLocale", "de")));
         EditText resource = field(mai, "Azure-Speech-Ressourcenname", draft.optString("azureResource"), false);
         EditText speechKey = field(mai, "Azure-Speech-Schlüssel", draft.optString("azureSpeechKey"), true);
-        LinearLayout compatibleStt = group(activity, form);
+        LinearLayout compatibleStt = group(activity, custom);
         CompatibleFields sttFields = new CompatibleFields(compatibleStt, draft, "compatibleStt");
         EditText sttLocale = field(compatibleStt, "Sprachcode (leer für automatische Erkennung)",
                 draft.optString("compatibleSttLocale", "de"), false);
         visibility(speech, suisse, mai, compatibleStt);
 
-        Spinner translator = spinner(form, "Übersetzungsanbieter", new String[]{"Microsoft Azure Translator", "DeepL", "OpenAI-kompatibles LLM"},
+        Spinner translator = spinner(custom, "Übersetzungsanbieter", new String[]{"Microsoft Azure Translator", "DeepL", "OpenAI-kompatibles LLM"},
                 index(TRANSLATORS, draft.optString("translator")));
-        LinearLayout azure = group(activity, form);
+        LinearLayout azure = group(activity, custom);
         EditText azureKey = field(azure, "Azure-Translator-Schlüssel", draft.optString("azureTranslatorKey"), true);
         EditText region = field(azure, "Azure-Translator-Region (optional)", draft.optString("azureRegion"), false);
         EditText category = field(azure, "Custom-Translator-Kategorie (optional)", draft.optString("azureCategory"), false);
         label(azure, "Ohne Kategorie verwendet Azure das Standardmodell.");
-        LinearLayout deepL = group(activity, form);
+        LinearLayout deepL = group(activity, custom);
         EditText deepLKey = field(deepL, "DeepL-API-Schlüssel", draft.optString("deepLKey"), true);
         Spinner plan = spinner(deepL, "DeepL-Tarif", new String[]{"API Free", "API Pro"}, draft.optBoolean("deepLPro") ? 1 : 0);
         LinearLayout modelGroup = group(activity, deepL);
@@ -74,7 +118,7 @@ final class BackendSettingsDialog {
                 new String[]{"Automatisch", "Qualität bevorzugen", "Qualität", "Geschwindigkeit"},
                 index(DEEPL_MODELS, draft.optString("deepLModel")));
         visibility(plan, null, modelGroup);
-        LinearLayout llm = group(activity, form);
+        LinearLayout llm = group(activity, custom);
         CompatibleFields llmFields = new CompatibleFields(llm, draft, "llm");
         visibility(translator, azure, deepL, llm);
 
@@ -86,6 +130,22 @@ final class BackendSettingsDialog {
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             try {
+                boolean usingOpenAI = profile.getSelectedItemPosition() == 0;
+                if (usingOpenAI && !BackendSettings.validKey(value(openaiKey))) {
+                    issue.setText("Gib einen gültigen OpenAI API-Schlüssel ein.");
+                    openaiKey.requestFocus();
+                    return;
+                }
+                draft.put("profile", usingOpenAI ? "openai" : "custom");
+                draft.put("openaiKey", value(openaiKey));
+                draft.put("openaiTranscription", value(openaiTranscription));
+                draft.put("openaiText", value(openaiText));
+                draft.put("openaiDraft", value(openaiDraft));
+                draft.put("openaiNarration", value(openaiNarration));
+                draft.put("openaiVoice", value(openaiVoice));
+                draft.put("openaiAzureDiarization", diarization.isChecked());
+                draft.put("openaiDiarizationResource", value(diarizationResource).toLowerCase(java.util.Locale.ROOT));
+                draft.put("openaiDiarizationKey", value(diarizationKey));
                 draft.put("speech", SPEECH_PROVIDERS[speech.getSelectedItemPosition()]);
                 draft.put("suisseKey", value(suisseKey));
                 draft.put("azureModel", MAI_MODELS[model.getSelectedItemPosition()]);
@@ -147,6 +207,12 @@ final class BackendSettingsDialog {
         label.setText(text);
         parent.addView(label);
         return label;
+    }
+
+    private static EditText defaultField(LinearLayout parent, String text, String value, String fallback) {
+        EditText field = field(parent, text, value, false);
+        field.setHint(fallback);
+        return field;
     }
 
     private static EditText field(LinearLayout parent, String text, String value, boolean secret) {

@@ -191,9 +191,12 @@ public final class MainActivity extends Activity {
 
     private void updateBackendSummary() {
         try {
-            var selection = BackendSettings.selection(backendSettings.load());
+            var config = backendSettings.load();
+            var selection = BackendSettings.selection(config);
             String configured = BackendSettings.validate(selection).isEmpty() ? "" : " · Einrichtung erforderlich";
-            backendSummary.setText(selection.speech().label() + " · " + selection.translator().label() + configured);
+            String provider = BackendSettings.profile(config) == BackendSettings.Profile.OPENAI ? "OpenAI" :
+                    selection.speech().label() + " · " + selection.translator().label();
+            backendSummary.setText(provider + configured);
         } catch (Exception error) {
             backendSummary.setText("Die Cloud-Einstellungen konnten nicht gelesen werden.");
         }
@@ -362,7 +365,9 @@ public final class MainActivity extends Activity {
             return;
         }
         try {
-            current.room = new RoomServer(getAssets(), address, current.languages);
+            current.room = new RoomServer(getAssets(), address, current.languages,
+                    current.backends.narration() == null ? null :
+                            (text, language) -> online.narrate(current.backends.narration(), text, language));
             current.room.start(2500, true);
             String url = current.room.joinUrl();
             qr.setImageBitmap(qrFor(url));
