@@ -1,6 +1,6 @@
 import { languages } from './languages.js';
 import { audioFrameSize, audioSampleRate, SpeechSegments } from './segments.js';
-import { readingRate } from './read-along.js';
+import { readingRate, setSpeechRate } from './read-along.js';
 
 const maxAudioFileBytes = 50 * 1024 * 1024;
 
@@ -145,6 +145,10 @@ async function operator() {
   const credentialsPanel = byId('provider-credentials');
   const sessionSelect = byId('session-select');
   const newSession = byId('new-session');
+  const exportSession = byId('export-session');
+  const importSession = byId('import-session');
+  const archiveFile = byId('session-archive-file');
+  let archiving = false;
   const sessionDialog = byId('session-dialog');
   let authorization;
   let currentSession;
@@ -562,6 +566,7 @@ async function operator() {
             currentSession = undefined;
             source.disabled = false;
             sessionSelect.value = '';
+            archiveControls();
           }
           setIdle('Sitzung ist nicht mehr ausgewählt.');
           return;
@@ -591,6 +596,7 @@ async function operator() {
     const room = { ...data, authorization, index: data.nextIndex, pending: 0, results: data.captions };
     currentSession = room;
     sessionSelect.value = data.id;
+    archiveControls();
     source.value = data.source;
     source.disabled = true;
     targets();
@@ -600,6 +606,68 @@ async function operator() {
     watchSession(room, true);
     return room;
   }
+
+  function archiveControls() {
+    exportSession.disabled = archiving || Boolean(active) || !currentSession;
+    importSession.disabled = archiving || Boolean(active);
+  }
+
+  function archiveWorking(value) {
+    archiving = value;
+    sessionSelect.disabled = newSession.disabled = value;
+    byId('start').disabled = upload.disabled = value || config.needsProviderSetup;
+    archiveControls();
+  }
+
+  exportSession.onclick = async () => {
+    if (!currentSession || active || archiving) return;
+    archiveWorking(true);
+    notice('operator-message', 'Sitzung wird als ZIP mit MP3-Dateien exportiert …');
+    try {
+      const response = await fetch('/api/sessions/' + currentSession.id + '/export', {
+        headers: { Authorization: authorization },
+      });
+      if (!response.ok) throw new Error((await response.json()).error);
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'kirche-live-' + currentSession.id + '.zip';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      notice('operator-message', 'Export erstellt. Enthalten sind die Aufnahme und bereits gespeicherte Vorlesedateien.');
+    } catch (error) {
+      notice('operator-message', error.message);
+    } finally {
+      archiveWorking(false);
+    }
+  };
+
+  importSession.onclick = () => archiveFile.click();
+  archiveFile.onchange = async () => {
+    const file = archiveFile.files[0];
+    archiveFile.value = '';
+    if (!file || archiving || active) return;
+    if (file.size > 256 * 1024 * 1024) {
+      notice('operator-message', 'Das Sitzungsarchiv überschreitet 256 MiB.');
+      return;
+    }
+    archiveWorking(true);
+    notice('operator-message', 'Sitzung wird importiert …');
+    try {
+      const response = await fetch('/api/sessions/import', {
+        method: 'POST', headers: { Authorization: authorization, 'Content-Type': 'application/zip' }, body: file,
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      attachSession(data);
+      await refreshSessions();
+      notice('operator-message', 'Sitzung importiert. Bestehende Sitzungen bleiben unverändert.');
+    } catch (error) {
+      notice('operator-message', error.message);
+    } finally {
+      archiveWorking(false);
+    }
+  };
 
   async function createSession(language, title) {
     const data = await api('/api/sessions', {
@@ -617,6 +685,7 @@ async function operator() {
       return;
     }
     sessionSelect.disabled = true;
+    exportSession.disabled = importSession.disabled = true;
     byId('start').disabled = upload.disabled = true;
     try {
       const data = await api(`/api/sessions/${sessionSelect.value}/select`, { method: 'POST', headers: { Authorization: authorization } });
@@ -628,6 +697,7 @@ async function operator() {
       notice('operator-message', error.message);
     } finally {
       sessionSelect.disabled = false;
+      archiveControls();
       byId('start').disabled = upload.disabled = config.needsProviderSetup;
     }
   };
@@ -679,7 +749,9 @@ async function operator() {
     upload.disabled = config.needsProviderSetup;
     byId('stop').disabled = false;
     settings.disabled = false;
-    sessionSelect.disabled = newSession.disabled = false;
+    sessionSelect.disabled = newSession.disabled = archiving;
+    if (archiving) byId('start').disabled = upload.disabled = true;
+    archiveControls();
     source.disabled = Boolean(currentSession);
     byId('comparison').hidden = config.demo;
     status(config.demo ? 'Demo bereit' : 'Bereit');
@@ -1018,9 +1090,10 @@ async function operator() {
   }
 
   async function start(file) {
-    if (!authorization || active || byId('start').disabled) return;
+    if (!authorization || active || archiving || byId('start').disabled) return;
     settings.disabled = true;
     sessionSelect.disabled = newSession.disabled = true;
+    exportSession.disabled = importSession.disabled = true;
     byId('start').disabled = true;
     upload.disabled = true;
     notice('operator-message', '');
@@ -1213,7 +1286,8 @@ function guest() {
   let languageTimer;
   let serverSpeech = false;
   let roomLive = false;
-  let audioContext;
+  const speechPlayer = new Audio();
+  setSpeechRate(speechPlayer, 1);
   let playback;
   let audienceTranslation = false;
   let translationFrom = Infinity;
@@ -1340,7 +1414,7 @@ function guest() {
     const current = playback;
     playback = undefined;
     current?.controller.abort();
-    current?.node?.stop();
+    if (current?.server) speechPlayer.pause();
     if (current?.voice) synth.cancel();
     showReading(false);
     markCaption();
@@ -1352,7 +1426,7 @@ function guest() {
   }
 
   function updateRate(current) {
-    if (current?.node) current.node.playbackRate.value = playbackRate(current);
+    if (current?.server && current.playing) setSpeechRate(speechPlayer, playbackRate(current));
   }
 
   speedSelect.onchange = () => updateRate(playback);
@@ -1364,7 +1438,7 @@ function guest() {
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]),
     });
     if (!response.ok) throw new Error('Sprachausgabe nicht verfügbar');
-    return audioContext.decodeAudioData(await response.arrayBuffer());
+    return response.blob();
   }
 
   function prefetchSpeech(current) {
@@ -1387,19 +1461,32 @@ function guest() {
     const audio = await pending;
     const { controller } = current;
     controller.signal.throwIfAborted();
-    const node = audioContext.createBufferSource();
-    node.buffer = audio;
-    node.playbackRate.value = playbackRate(current);
-    node.connect(audioContext.destination);
-    current.node = node;
+    const url = URL.createObjectURL(audio);
     try {
-      await new Promise(resolve => {
-        node.onended = resolve;
-        node.start();
+      await new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = error => {
+          if (settled) return;
+          settled = true;
+          controller.signal.removeEventListener('abort', abort);
+          speechPlayer.onended = speechPlayer.onerror = null;
+          error ? reject(error) : resolve();
+        };
+        const abort = () => finish(controller.signal.reason);
+        controller.signal.addEventListener('abort', abort, { once: true });
+        speechPlayer.onended = () => finish();
+        speechPlayer.onerror = () => finish(new Error('Sprachausgabe nicht verfügbar'));
+        speechPlayer.src = url;
+        setSpeechRate(speechPlayer, playbackRate(current));
+        speechPlayer.play().catch(finish);
       });
     } finally {
-      node.disconnect();
-      current.node = undefined;
+      if (speechPlayer.src === url) {
+        speechPlayer.pause();
+        speechPlayer.removeAttribute('src');
+        speechPlayer.load();
+      }
+      URL.revokeObjectURL(url);
     }
   }
 
@@ -1410,6 +1497,7 @@ function guest() {
       utterance.voice = current.voice;
       utterance.lang = current.voice.lang;
       utterance.rate = playbackRate(current);
+      utterance.pitch = 1;
       const finish = () => {
         signal.removeEventListener('abort', finish);
         resolve();
@@ -1475,8 +1563,12 @@ function guest() {
     showReading(true);
     if (serverSpeech) {
       try {
-        audioContext ??= new AudioContext();
-        await audioContext.resume();
+        // Unlock the same media element during the user's click, before fetching speech.
+        const silence = 'UklGRsQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+        const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(silence), c => c.charCodeAt(0))], { type: 'audio/wav' }));
+        speechPlayer.src = url;
+        setSpeechRate(speechPlayer, 1);
+        try { await speechPlayer.play(); } finally { URL.revokeObjectURL(url); }
       } catch {
         if (playback === current) {
           stopReading();
@@ -1484,6 +1576,8 @@ function guest() {
         }
         return;
       }
+      if (playback !== current) return;
+      speechPlayer.pause();
     }
     current.ready = true;
     readAvailable(current);
@@ -1687,8 +1781,8 @@ function guest() {
     if (roomLive && audienceTranslation && selectedLanguage !== source) sendLanguage(null, true);
     clearTimeout(languageTimer);
     stopReading();
-    audioContext?.close().catch(() => {});
-    audioContext = undefined;
+    speechPlayer.removeAttribute('src');
+    speechPlayer.load();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') renewLanguage();

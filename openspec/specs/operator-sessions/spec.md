@@ -73,3 +73,22 @@ The browser host settings SHALL offer an OpenAI preset with one API key and an A
 #### Scenario: The host switches between presets
 - **WHEN** the host saves one preset and later selects the other
 - **THEN** each preset's stored credentials remain available and the new choice supplies the defaults for subsequent recordings
+
+### Requirement: OS-08 Portables Sitzungsarchiv
+Die authentifizierte Technikansicht SHALL eine pausierte Übersetzungssitzung als ZIP mit versionierter JSON-Datei (Metadaten, geordnete Transkripte und Übersetzungen), Originalton als MP3 und bereits gespeicherten Vorlesedateien als MP3 je Sprache exportieren. Die JSON-Datei SHALL die MP3-Bytebereiche den einzelnen Abschnitten zuordnen. Der Export MUST keine zusätzlichen Cloud-Anfragen auslösen.
+
+#### Scenario: Export in ein extern lesbares Archiv
+- **WHEN** die Technik eine Sitzung mit Aufnahme, Übersetzungen und gespeicherten Vorlesedateien exportiert
+- **THEN** die ZIP-Datei enthält `session.json`, `recording.mp3` (falls Originalton vorhanden) und `tts/<Sprachcode>.mp3` je vorhandener Vorlesesprache
+- **AND** die MP3-Dateien sind unabhängig von Kirche Live abspielbar
+
+#### Scenario: Import einer Sitzung
+- **WHEN** die Technik ein gültiges Kirche-Live-Archiv importiert
+- **THEN** eine neue, pausierte Sitzung mit eigener ID wird gewählt; Texte, Sprachhistorie, Reihenfolge und abschnittsweise Wiedergabe bleiben erhalten
+- **AND** bestehende Sitzungen bleiben unverändert und die importierte Sitzung kann fortgesetzt werden
+
+#### Scenario: Ungültiges Archiv oder aktive Aufnahme
+- **WHEN** das Archiv beschädigt, zu gross (über 256 MiB) oder nicht unterstützt ist, oder eine Aufnahme läuft
+- **THEN** der Import wird abgelehnt, ohne eine unvollständige Sitzung anzulegen
+
+Prüfnachweis: `test/service.test.js` (OS-08) prüft Authentifizierung, MP3-Decodierung, Export/Import/Re-Export, beschädigte Archive und Fortsetzen.

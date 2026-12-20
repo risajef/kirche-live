@@ -66,14 +66,14 @@ In der Publikumsansicht SHALL die Auswahl eines übersetzten Untertitels das Vor
 - **THEN** die bisherige Wiedergabe und ihr laufender Abruf werden abgebrochen
 
 ### Requirement: LT-06 Kontinuierliche und anpassbare Wiedergabe
-Die Publikumsansicht SHALL den nächsten verfügbaren Server-Sprachabschnitt während der aktuellen Wiedergabe vorbereiten. Das automatische Vorlesetempo SHALL bei mehreren wartenden Abschnitten bis auf 1,5-fache Geschwindigkeit ansteigen und nach dem Aufholen zum normalen Tempo zurückkehren. Gäste SHALL das Tempo auch manuell einstellen können. Dies gilt für Server- und lokale Stimmen; kein verfügbarer Abschnitt wird übersprungen.
+Die Publikumsansicht SHALL den nächsten verfügbaren Server-Sprachabschnitt während der aktuellen Wiedergabe vorbereiten. Das automatische Vorlesetempo SHALL bei mehreren wartenden Abschnitten bis auf 1,5-fache Geschwindigkeit ansteigen und nach dem Aufholen zum normalen Tempo zurückkehren. Gäste SHALL das Tempo auch manuell einstellen können. Dies gilt für Server- und lokale Stimmen; kein verfügbarer Abschnitt wird übersprungen. Bei Server-Sprachdateien SHALL die Tonhöhe bei automatischem oder manuellem Tempowechsel erhalten bleiben.
 
 #### Scenario: Wartende Abschnitte
 - **WHEN** während der Wiedergabe weitere Abschnitte eintreffen
 - **THEN** der nächste Abschnitt wird vorbereitet und das automatische Tempo passt sich dem Rückstand an
 - **AND** die gewählte feste Geschwindigkeit hat Vorrang
 
-Prüfnachweis: `test/read-along.test.js` prüft die automatische und manuelle Geschwindigkeit.
+Prüfnachweis: `test/read-along.test.js` prüft die automatische und manuelle Geschwindigkeit und die aktivierte Tonhöhenkorrektur des Media-Players.
 
 ### Requirement: LT-07 Besucher anhand ihrer IP verwalten
 Die authentifizierte Technikansicht SHALL verbundene Besucher nach der Netzwerk-IP des Servers gruppieren, die Verbindungsanzahl anzeigen und eine IP für die gewählte Sitzung entfernen oder wieder zulassen können. Das Entfernen SHALL bestehende Besucherverbindungen und Sprachmeldungen beenden sowie neue Besucherzugriffe derselben IP bis zur Freigabe oder zum Sitzungswechsel abweisen. Die IP-Liste MUST nur der authentifizierten Technik zugänglich sein.

@@ -65,6 +65,9 @@
             <select id="session-select"><option value="">Sitzung wählen</option></select>
           </div>
           <button type="button" class="secondary" id="new-session">Neue Sitzung</button>
+          <button type="button" class="secondary" id="export-session" disabled>Exportieren</button>
+          <button type="button" class="secondary" id="import-session">Importieren</button>
+          <input type="file" id="session-archive-file" accept=".zip,application/zip" hidden>
         </div>
         <p class="notice" id="mode" hidden></p>
         <form id="setup" class="controls">

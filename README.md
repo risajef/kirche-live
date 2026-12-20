@@ -94,6 +94,19 @@ Gäste wählen die Live-Zielsprache selbst. Der Katalog umfasst im Live-Modus me
 
 Sitzungen liegen mit ihren Audioabschnitten, Transkripten, Übersetzungen und erzeugten Vorlesedateien in `.kirche-live/sessions.sqlite`. Nach einem Neustart wartet `/listen`, bis die Technik unter **Sitzung** ein Archiv auswählt oder eine neue Sitzung anlegt. Aufnahmen können an jede ausgewählte Sitzung angehängt werden. Das Technikkennwort gilt jeweils für den geöffneten Technik-Tab. Die App selbst und das Archiv laufen lokal, während die gewählten Cloud-Anbieter die eingesendeten Audio- und Textabschnitte verarbeiten. [OpenSpec-Sitzungen](openspec/specs/operator-sessions/spec.md)
 
+### Übersetzungssitzungen exportieren und importieren
+
+Stoppe die Aufnahme und wähle die gewünschte Sitzung. **Exportieren** lädt eine ZIP-Datei herunter:
+
+- `session.json`: Sitzungsinformationen, Originaltexte, Übersetzungen, angefragte Sprachen und Audio-Zuordnung je Abschnitt.
+- `recording.mp3`: alle archivierten Originalabschnitte in Reihenfolge (keine zuvor verworfenen Stillen oder übersprungenen Abschnitte).
+- `tts/<Sprachcode>.mp3`: bereits serverseitig erzeugte und gespeicherte Vorlesedateien einer Sprache, in Abschnittsreihenfolge. Nicht erzeugte oder nur lokal im Browser vorgelesene Texte haben keine MP3-Datei. Es werden keine zusätzlichen kostenpflichtigen Cloud-Anfragen ausgelöst.
+
+Für die MP3-Konvertierung beim Export muss **FFmpeg mit libmp3lame** auf dem Serverrechner installiert und im PATH verfügbar sein (alternativ `FFMPEG_PATH` in `.env` auf die ausführbare Datei setzen). Der Import benötigt kein FFmpeg. Mit **Importieren** kannst du eine von Kirche Live exportierte ZIP wieder öffnen; sie wird als neue Sitzung angelegt. Vorhandene Sitzungen werden nicht überschrieben. Das Format unterstützt Archive bis 256 MiB. Importiere nur vertrauliche Aufnahmen, die du rechtmässig speichern und wiedergeben darfst.
+
+Beim Vorlesen in der Publikumsansicht verändert die automatische oder manuelle Geschwindigkeit das Tempo der Server-Sprachdateien bei gleichbleibender Tonhöhe.
+
+
 ## Anbieter wechseln
 
 Öffne in der Technikansicht **Anbieterschlüssel**. Für **OpenAI** genügt ein API-Schlüssel. Für **Azure** brauchst du den Speech-Endpunkt, den dazugehörigen Speech-Schlüssel und den Translator-Schlüssel. Für einen regionalen Translator trägst du die Region unter **Erweiterte Einstellungen** ein. Dort kannst du auch die Anbieterauswahl aus `.env` beibehalten. Die gespeicherten Werte liegen serverseitig in `.env.provider-credentials.json`, haben Vorrang vor den entsprechenden Werten aus `.env` und gelten für neue Übertragungen ohne Neustart.

@@ -12,6 +12,7 @@ import { credentialStatus, credentialUpdates, providerEnvironment, readCredentia
 import { languages, sourceLanguages } from './public/languages.js';
 import { audioSampleRate, maxClipSeconds } from './public/segments.js';
 import { openSessions } from './session-store.js';
+import { exportSession, importSession, originalType, maxArchiveBytes } from './session-archive.js';
 import { meetingProtocol } from './meeting-protocol.js';
 import { applyDesktopUpdate, desktopUpdate } from './desktop-update.js';
 
@@ -71,7 +72,12 @@ async function readBody(request, limit) {
     throw new HttpError(413, 'Ungültige Anfragegröße.');
   }
   const parts = [];
-  for await (const part of request) parts.push(part);
+  let received = 0;
+  for await (const part of request) {
+    received += part.length;
+    if (received > limit) throw new HttpError(413, 'Ungültige Anfragegröße.');
+    parts.push(part);
+  }
   return Buffer.concat(parts);
 }
 
@@ -287,7 +293,9 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     return url.origin;
   }
 
+  let archiveBusy = false;
   function requireIdle() {
+    if (archiveBusy) throw new HttpError(409, 'Ein Sitzungsexport läuft bereits.');
     if ((room && (!room.persistent || room.recording || room.busy)) || comparing) {
       throw new HttpError(409, 'Stoppe zuerst die Aufnahme oder den laufenden Vergleich.');
     }
@@ -444,7 +452,15 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
       requireIdle();
       return json(response, 201, selectSession(sessions.create(source, title)));
     }
-    const archived = /^\/api\/sessions\/([a-f0-9]{32})\/(select|audio)(?:\/(\d{1,8}))?$/.exec(path);
+    if (sessions && path === '/api/sessions/import' && method === 'POST') {
+      auth(request);
+      requireIdle();
+      const file = await readBody(request, maxArchiveBytes);
+      requireIdle();
+      const archive = importSession(file, allowedLanguages, translationLanguages);
+      return json(response, 201, selectSession(sessions.importArchive(archive)));
+    }
+    const archived = /^\/api\/sessions\/([a-f0-9]{32})\/(select|audio|export)(?:\/(\d{1,8}))?$/.exec(path);
     if (sessions && archived) {
       auth(request);
       const [, id, action, index] = archived;
@@ -454,10 +470,31 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
         if (!saved) throw new HttpError(404, 'Sitzung nicht gefunden.');
         return json(response, 200, selectSession(saved));
       }
+      if (method === 'GET' && action === 'export' && !index) {
+        requireIdle();
+        const saved = sessions.get(id);
+        if (!saved) throw new HttpError(404, 'Sitzung nicht gefunden.');
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        response.on('close', abort);
+        archiveBusy = true;
+        try {
+          const file = await exportSession(sessions, saved, { ffmpeg: env.FFMPEG_PATH || 'ffmpeg', signal: controller.signal });
+          if (!response.destroyed) {
+            response.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': file.length,
+              'Content-Disposition': 'attachment; filename="kirche-live-' + id + '.zip"', 'Cache-Control': 'no-store' });
+            response.end(file);
+          }
+        } finally {
+          archiveBusy = false;
+          response.off('close', abort);
+        }
+        return;
+      }
       if (method === 'GET' && action === 'audio' && index) {
         const audio = sessions.audio(id, Number(index));
         if (!audio?.length) throw new HttpError(404, 'Für diesen Abschnitt ist kein Originalton vorhanden.');
-        response.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': audio.length });
+        response.writeHead(200, { 'Content-Type': originalType(audio), 'Content-Length': audio.length });
         response.end(audio);
         return;
       }

@@ -52,7 +52,29 @@ export function openSessions(path) {
     index: row.idx, text: '', translations: {}, requestedTargets: [], hasAudio: Boolean(row.hasAudio),
   });
 
+  const archiveClips = db.prepare('SELECT idx, seconds, caption, characters FROM clips WHERE session = ? ORDER BY idx');
+  const archiveSpeech = db.prepare('SELECT language, audio, type FROM speech WHERE session = ? AND idx = ? ORDER BY language');
   return {
+    archiveClips: id => archiveClips.all(id),
+    archiveSpeech: (id, index) => archiveSpeech.all(id, index),
+    importArchive({ session, clips }) {
+      const id = randomBytes(16).toString('hex');
+      db.exec('BEGIN');
+      try {
+        insert.run(id, session.source, session.created, session.updated, session.title);
+        saveLanguages.run(JSON.stringify(session.languages), id);
+        for (const clip of clips) {
+          add.run(id, clip.index, clip.audio, clip.seconds);
+          finish.run(clip.caption ? JSON.stringify(clip.caption) : null, clip.characters, id, clip.index);
+          for (const speech of clip.speech) addSpeech.run(id, clip.index, speech.language, speech.audio, speech.type);
+        }
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+      return metadata(get.get(id));
+    },
     create(source, title) {
       const id = randomBytes(16).toString('hex');
       const now = Date.now();

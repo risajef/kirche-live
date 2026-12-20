@@ -4,6 +4,8 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { spawnSync } from 'node:child_process';
+import { importSession } from '../session-archive.js';
 import { test } from 'node:test';
 import { buildServer } from '../server.js';
 import { createProviders, ProviderHttpError } from '../providers.js';
@@ -239,6 +241,88 @@ test('OS-02–OS-04, LT-04 local sessions keep audio, language history and speec
   const named = await send(second, '/api/sessions', { source: 'de', title: '  Gottesdienst  ' });
   assert.equal(named.status, 201);
   assert.equal((await named.json()).title, 'Gottesdienst');
+});
+
+test('OS-08 portable session ZIP preserves all captions and playable MP3 tracks without overwriting', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'kirche-export-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const database = join(directory, 'sessions.sqlite');
+  const env = { OPERATOR_PASSWORD: 'testing-password-long' };
+  const headers = { Authorization: 'Bearer ' + env.OPERATOR_PASSWORD };
+  const providers = {
+    mode: 'live', sttName: 'STT', mtName: 'MT',
+    async transcribe({ index }) { return 'Original ' + index; },
+    async translate({ targets }) { return Object.fromEntries(targets.map(code => [code, 'Translation ' + code])); },
+    async guestSpeech() { return { audio: sampleWav(), type: 'audio/wav' }; },
+  };
+  const request = await serve(t, buildServer(env, providers, undefined, database));
+  const send = (path, data = {}) => request(path, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  });
+  const { id } = await (await send('/api/sessions', { source: 'de', title: 'Test Gottesdienst' })).json();
+  const path = '/api/room/' + id;
+  const exportPath = '/api/sessions/' + id + '/export';
+  assert.equal((await request(exportPath)).status, 401);
+  assert.equal((await send(path + '/record')).status, 200);
+  assert.equal((await request(exportPath, { headers })).status, 409);
+  await send(path + '/audience', { listener: 'a'.repeat(32), language: 'en', sequence: 1 });
+  for (let index = 0; index < 2; index++) {
+    assert.equal((await request(path + '/clip', { method: 'POST', body: sampleWav(),
+      headers: { ...headers, 'X-Clip-Index': String(index) } })).status, 200);
+  }
+  assert.equal((await request(path + '/speech?index=0&language=en')).status, 200);
+  await send(path + '/end');
+
+  // CI and desktop development use FFmpeg; installations without it receive a readable error.
+  if (spawnSync('ffmpeg', ['-version']).status !== 0) {
+    assert.equal((await request(exportPath, { headers })).status, 503);
+    return;
+  }
+  const exported = await request(exportPath, { headers });
+  assert.equal(exported.status, 200);
+  assert.equal(exported.headers.get('content-type'), 'application/zip');
+  const zip = Buffer.from(await exported.arrayBuffer());
+  const decoded = importSession(zip, ['de'], ['de', 'en']);
+  assert.equal(decoded.session.title, 'Test Gottesdienst');
+  assert.deepEqual(decoded.clips.map(clip => clip.caption.text), ['Original 0', 'Original 1']);
+  assert.deepEqual(decoded.clips[0].caption.translations, { en: 'Translation en' });
+  assert.equal(decoded.clips[0].speech[0].language, 'en');
+  assert.equal(decoded.clips[1].speech.length, 0);
+  for (const audio of [decoded.clips[0].audio, decoded.clips[1].audio, decoded.clips[0].speech[0].audio]) {
+    assert.equal(spawnSync('ffmpeg', ['-v', 'error', '-f', 'mp3', '-i', 'pipe:0', '-f', 'null', '-'], { input: audio }).status, 0);
+  }
+  const load = (body, authorization = headers) => request('/api/sessions/import', {
+    method: 'POST', headers: { ...authorization, 'Content-Type': 'application/zip' }, body,
+  });
+  assert.equal((await load(zip, {})).status, 401);
+  const damaged = Buffer.from(zip);
+  damaged[45] ^= 1;
+  assert.equal((await load(damaged)).status, 400);
+  assert.equal((await load(zip.subarray(0, -1))).status, 400);
+  const imported = await load(zip);
+  assert.equal(imported.status, 201);
+  const copy = await imported.json();
+  assert.notEqual(copy.id, id);
+  assert.equal(copy.title, 'Test Gottesdienst');
+  assert.equal(copy.nextIndex, 2);
+  assert.equal(copy.recording, false);
+  const archive = await (await request('/api/sessions', { headers })).json();
+  assert.equal(archive.sessions.length, 2);
+  const clip = await request('/api/sessions/' + copy.id + '/audio/0', { headers });
+  assert.equal(clip.headers.get('content-type'), 'audio/mpeg');
+  assert.deepEqual(Buffer.from(await clip.arrayBuffer()), decoded.clips[0].audio);
+  const tts = await request('/api/room/' + copy.id + '/speech?index=0&language=en');
+  assert.equal(tts.headers.get('content-type'), 'audio/mpeg');
+  assert.deepEqual(Buffer.from(await tts.arrayBuffer()), decoded.clips[0].speech[0].audio);
+  const again = await request('/api/sessions/' + copy.id + '/export', { headers });
+  assert.equal(again.status, 200);
+  assert.deepEqual(Buffer.from(await again.arrayBuffer()), zip);
+  assert.equal((await send('/api/room/' + copy.id + '/record')).status, 200);
+  assert.equal((await load(zip)).status, 409);
+  assert.equal((await request('/api/room/' + copy.id + '/clip', {
+    method: 'POST', headers: { ...headers, 'X-Clip-Index': '2' }, body: sampleWav(),
+  })).status, 200);
+  await send('/api/room/' + copy.id + '/end');
 });
 
 test('demo shares only an authorized room and sends ordered, deduplicated captions', { timeout: 5000 }, async t => {
