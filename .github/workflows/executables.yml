@@ -33,8 +33,9 @@ jobs:
       - name: Build the executable
         shell: bash
         run: |
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            export KIRCHE_BUILD_VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" == tag || "$GITHUB_REF_NAME" == release/v0.12.0 ]]; then
+            ref="${GITHUB_REF_NAME##*/}"
+            export KIRCHE_BUILD_VERSION="${ref#v}"
           fi
           npm run build:exe
       - run: npm run test:exe
