@@ -118,7 +118,7 @@ test('LT-07 operator can remove and release a visitor by IP without disconnectin
   assert.equal((await operatorEvent()).event, 'state');
   assert.equal((await request(path + '/visitors')).status, 401);
   const { visitors } = await (await request(path + '/visitors', { headers })).json();
-  assert.deepEqual(visitors, [{ ip: '127.0.0.1', connections: 1, blocked: false }]);
+  assert.deepEqual(visitors, [{ ip: '127.0.0.1', connections: 1, blocked: false, languages: [] }]);
   const ping = () => request(path + '/audience', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ listener: 'a'.repeat(32), language: 'en', sequence: 1 }),
@@ -126,10 +126,14 @@ test('LT-07 operator can remove and release a visitor by IP without disconnectin
   assert.equal((await ping()).status, 200);
   assert.equal((await guestEvent()).event, 'audience');
   assert.equal((await operatorEvent()).event, 'audience');
+  const overview = async () => (await (await request(path + '/visitors', { headers })).json()).visitors;
+  assert.deepEqual((await overview())[0].languages, [{ language: 'en', count: 1 }]);
   const change = blocked => request(path + '/visitors', {
     method: 'POST', headers, body: JSON.stringify({ ip: '127.0.0.1', blocked }),
   });
-  assert.equal((await change(true)).status, 200);
+  const blocked = await change(true);
+  assert.equal(blocked.status, 200);
+  assert.deepEqual((await blocked.json()).visitors, [{ ip: '127.0.0.1', connections: 0, blocked: true, languages: [] }]);
   assert.equal((await guestEvent()).event, 'removed');
   assert.equal((await operatorEvent()).event, 'audience');
   assert.equal((await ping()).status, 403);
@@ -141,6 +145,52 @@ test('LT-07 operator can remove and release a visitor by IP without disconnectin
   assert.equal((await ping()).status, 200);
   const rejoined = await request(path + '/events');
   assert.equal((await (await nextEvent(rejoined.body.getReader()))()).event, 'state');
+});
+
+test('LT-07 visitor languages count original and target choices, switches, release and expiry', async t => {
+  const password = 'testing-password-long';
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const providers = {
+    mode: 'live', transcribe: async () => 'Hallo',
+    translate: async ({ targets }) => Object.fromEntries(targets.map(code => [code, 'Translation'])),
+  };
+  const request = await serve(t, buildServer({ OPERATOR_PASSWORD: password }, providers));
+  const auth = { Authorization: 'Bearer ' + password };
+  for (const dynamic of [true, false]) {
+    const room = await (await start(request, password, { source: 'de', targets: ['en', 'fr'], audienceTranslation: dynamic })).json();
+    const path = '/api/room/' + room.id;
+    const ping = async (listener, language, sequence) => request(path + '/audience', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ listener: listener.repeat(32), language, sequence }),
+    });
+    const overview = async () => (await (await request(path + '/visitors', { headers: auth })).json()).visitors;
+    for (const [listener, language] of [['a', 'de'], ['b', 'en'], ['c', 'en'], ['d', 'fr']]) {
+      assert.equal((await ping(listener, language, 1)).status, 200);
+    }
+    assert.deepEqual((await overview())[0].languages, [
+      { language: 'de', count: 1 }, { language: 'en', count: 2 }, { language: 'fr', count: 1 },
+    ]);
+    assert.equal((await ping('a', 'fr', 2)).status, 200);
+    assert.equal((await ping('a', 'de', 1)).status, 200); // stale request cannot revert the selection
+    assert.equal((await ping('b', null, 2)).status, 200);
+    assert.equal((await ping('z', 'invalid', 1)).status, 400);
+    assert.deepEqual((await overview())[0].languages, [
+      { language: 'en', count: 1 }, { language: 'fr', count: 2 },
+    ]);
+    now += 20_000;
+    assert.equal((await ping('c', 'de', 2)).status, 200);
+    now += 10_001;
+    assert.deepEqual((await overview())[0].languages, [{ language: 'de', count: 1 }]);
+    const clip = await request(path + '/clip', {
+      method: 'POST', body: sampleWav(), headers: { ...auth, 'X-Clip-Index': '0' },
+    });
+    assert.equal(clip.status, 200);
+    const events = await request(path + '/events');
+    const state = (await (await nextEvent(events.body.getReader()))()).data;
+    assert.deepEqual(Object.keys(state.captions[0].translations).sort(), dynamic ? [] : ['en', 'fr']);
+    await request(path + '/end', { method: 'POST', headers: auth, body: '{}' });
+  }
 });
 
 test('OS-02–OS-04, LT-04 local sessions keep audio, language history and speech across pause and restart', async t => {

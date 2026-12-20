@@ -504,10 +504,20 @@ async function operator() {
     const stillSelected = () => room === (currentSession || active);
     const renderVisitors = ({ visitors }) => {
       if (!stillSelected()) return;
-      list.replaceChildren(...visitors.map(({ ip, connections, blocked }) => {
+      list.replaceChildren(...visitors.map(({ ip, connections, blocked, languages: choices = [] }) => {
         const row = document.createElement('li');
         const label = document.createElement('span');
         label.textContent = `${ip} · ${blocked ? 'Entfernt' : `${connections} verbunden`}`;
+        if (!blocked) {
+          const selected = document.createElement('small');
+          selected.className = 'visitor-languages';
+          const names = choices.map(({ language, count }) => {
+            const name = [flags[language], languages[language]?.[0] || language].filter(Boolean).join(' ');
+            return `${name}${language === room.source ? ' (Original)' : ''} × ${count}`;
+          });
+          selected.textContent = names.length ? names.join(' · ') : 'Sprache noch nicht gemeldet';
+          label.append(selected);
+        }
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'secondary';
@@ -1325,8 +1335,8 @@ function guest() {
     if (audienceTranslation) {
       translationFrom = Infinity;
       selectionSequence = languageSequence + 1;
-      sendLanguage(code === source ? null : code);
     }
+    sendLanguage(code);
     updateVoice();
     render();
     if (continueReading) startReading();
@@ -1605,6 +1615,7 @@ function guest() {
     api(path, options).then(({ fromIndex }) => {
       if (!roomLive || id !== roomId || language !== selectedLanguage || sequence < Math.max(confirmedSequence, selectionSequence)) return;
       confirmedSequence = sequence;
+      if (!audienceTranslation || language === source) return;
       if (translationFrom !== fromIndex) {
         translationFrom = fromIndex;
         render();
@@ -1619,7 +1630,7 @@ function guest() {
   }
 
   function renewLanguage() {
-    if (roomLive && audienceTranslation && selectedLanguage !== source) sendLanguage(selectedLanguage);
+    if (roomLive) sendLanguage(selectedLanguage);
   }
 
   function render() {
@@ -1748,10 +1759,8 @@ function guest() {
           readAvailable();
         }).catch(() => {});
       }
-      if (audienceTranslation) {
-        audienceHeartbeat ??= setInterval(renewLanguage, 10_000);
-        renewLanguage();
-      }
+      audienceHeartbeat ??= setInterval(renewLanguage, 10_000);
+      renewLanguage();
     },
     recording(data) {
       status(data.recording ? 'Live' : 'Aufnahme pausiert');
@@ -1778,7 +1787,7 @@ function guest() {
     notice('guest-message', 'Die Verbindung wurde unterbrochen.');
   };
   window.addEventListener('pagehide', () => {
-    if (roomLive && audienceTranslation && selectedLanguage !== source) sendLanguage(null, true);
+    if (roomLive) sendLanguage(null, true);
     clearTimeout(languageTimer);
     stopReading();
     speechPlayer.removeAttribute('src');

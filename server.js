@@ -169,11 +169,19 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
         if (!response.writableEnded) ips.set(ip, (ips.get(ip) || 0) + 1);
       }
     }
-    for (const lease of current.audience?.values() || []) {
-      if (lease.language && lease.expiresAt > Date.now() && !ips.has(lease.ip)) ips.set(lease.ip, 0);
+    const selections = new Map();
+    const now = Date.now();
+    for (const lease of (current.audience || current.visitorSelections)?.values() || []) {
+      if (!lease.selection || lease.expiresAt <= now || current.blockedVisitors.has(lease.ip)) continue;
+      if (!ips.has(lease.ip)) ips.set(lease.ip, 0);
+      if (!selections.has(lease.ip)) selections.set(lease.ip, new Map());
+      const counts = selections.get(lease.ip);
+      counts.set(lease.selection, (counts.get(lease.selection) || 0) + 1);
     }
     return [...new Set([...ips.keys(), ...current.blockedVisitors])].sort().map(ip => ({
       ip, connections: ips.get(ip) || 0, blocked: current.blockedVisitors.has(ip),
+      languages: [...(selections.get(ip) || [])].sort(([a], [b]) => a.localeCompare(b))
+        .map(([language, count]) => ({ language, count })),
     }));
   }
 
@@ -250,7 +258,7 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     if (room.audience) {
       expireAudience(room.audience, now);
       publishAudience(room);
-    }
+    } else if (room.visitorSelections) expireAudience(room.visitorSelections, now);
     if (room.recording !== false && (now - room.touched > sessionIdleMs || now >= room.deadline)) {
       if (room.persistent) pause(room);
       else return finish(room);
@@ -606,7 +614,7 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
         index: 0, seconds: 0, characters: 0,
         ...chooseProviders(settings),
         guestSpeech: providers.guestSpeech, guestSpeechJobs: 0, captionAudio: new WeakMap(),
-        audience: audienceTranslation ? new Map() : undefined, blockedVisitors: new Set(), operatorTicket: randomBytes(32).toString('hex'),
+        audience: audienceTranslation ? new Map() : undefined, visitorSelections: new Map(), blockedVisitors: new Set(), operatorTicket: randomBytes(32).toString('hex'),
         status: 'live', touched: Date.now(), deadline: Date.now() + maxMinutes * 60_000,
         clients: new Set(), controller: new AbortController(), captions: [], busy: false,
       };
@@ -637,8 +645,9 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
             client.end();
           }
         }
-        for (const [listener, lease] of current.audience || []) {
-          if (lease.ip === ip) current.audience.delete(listener);
+        const leases = current.audience || current.visitorSelections;
+        for (const [listener, lease] of leases || []) {
+          if (lease.ip === ip) leases.delete(listener);
         }
         publishAudience(current);
       } else current.blockedVisitors.delete(ip);
@@ -773,7 +782,6 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
       return json(response, 200, { status: current.status });
     }
     if (action === 'audience') {
-      if (!current.audience) throw new HttpError(405, 'Für diesen Raum sind die Zielsprachen festgelegt.');
       let input;
       try {
         input = JSON.parse(await readBody(request, 1024));
@@ -783,21 +791,25 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
       }
       if (current.controller.signal.aborted) throw new HttpError(410, 'Der Gottesdienst wurde beendet.');
       if (current.blockedVisitors.has(clientIp(request))) throw new HttpError(403, 'Die Technik hat diesen Besucher entfernt.');
-      const { listener, language, sequence } = input || {};
+      const { listener, language: selection, sequence } = input || {};
       if (typeof listener !== 'string' || !/^[a-f0-9]{32}$/.test(listener) ||
-          (language !== null && !current.targets.includes(language)) || !Number.isSafeInteger(sequence) || sequence < 1) {
+          (selection !== null && selection !== current.source && !current.targets.includes(selection)) || !Number.isSafeInteger(sequence) || sequence < 1) {
         throw new HttpError(400, 'Ungültige Sprachmeldung.');
       }
       const now = Date.now();
-      expireAudience(current.audience, now);
-      const previous = current.audience.get(listener);
+      const leases = current.audience || current.visitorSelections;
+      expireAudience(leases, now);
+      const previous = leases.get(listener);
       if (previous && previous.sequence >= sequence) {
         return json(response, 200, { fromIndex: previous.fromIndex });
       }
-      if (!previous && current.audience.size >= 500) throw new HttpError(503, 'Die Teilnehmergrenze ist erreicht.');
+      if (!previous && leases.size >= 500) throw new HttpError(503, 'Die Teilnehmergrenze ist erreicht.');
+      // Report the original language too, but only selected target languages
+      // in demand-driven rooms trigger translations.
+      const language = current.audience && selection !== current.source ? selection : null;
       const fromIndex = language === null ? null : previous?.language === language ? previous.fromIndex
         : Math.max(current.index, (current.inFlightIndex ?? -1) + 1);
-      current.audience.set(listener, { language, sequence, fromIndex, expiresAt: now + audienceLeaseMs, ip: clientIp(request) });
+      leases.set(listener, { selection, language, sequence, fromIndex, expiresAt: now + audienceLeaseMs, ip: clientIp(request) });
       if (current.persistent && language && !current.languages.has(language)) {
         current.languages.add(language);
         sessions.languages(id, [...current.languages]);

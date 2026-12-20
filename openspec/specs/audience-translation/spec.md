@@ -76,11 +76,16 @@ Die Publikumsansicht SHALL den nächsten verfügbaren Server-Sprachabschnitt wä
 Prüfnachweis: `test/read-along.test.js` prüft die automatische und manuelle Geschwindigkeit und die aktivierte Tonhöhenkorrektur des Media-Players.
 
 ### Requirement: LT-07 Besucher anhand ihrer IP verwalten
-Die authentifizierte Technikansicht SHALL verbundene Besucher nach der Netzwerk-IP des Servers gruppieren, die Verbindungsanzahl anzeigen und eine IP für die gewählte Sitzung entfernen oder wieder zulassen können. Das Entfernen SHALL bestehende Besucherverbindungen und Sprachmeldungen beenden sowie neue Besucherzugriffe derselben IP bis zur Freigabe oder zum Sitzungswechsel abweisen. Die IP-Liste MUST nur der authentifizierten Technik zugänglich sein.
+Die authentifizierte Technikansicht SHALL verbundene Besucher nach der Netzwerk-IP des Servers gruppieren, die Verbindungsanzahl und die aktuell gemeldeten Sprachen mit der Anzahl der Besucher pro Sprache anzeigen (einschliesslich Originalsprache) und eine IP für die gewählte Sitzung entfernen oder wieder zulassen können. Das Entfernen SHALL bestehende Besucherverbindungen und Sprachmeldungen beenden sowie neue Besucherzugriffe derselben IP bis zur Freigabe oder zum Sitzungswechsel abweisen. Die IP-Liste MUST nur der authentifizierten Technik zugänglich sein.
 
 #### Scenario: Technik entfernt eine IP
 - **WHEN** die Technik eine verbundene IP entfernt
 - **THEN** deren Besucher werden getrennt und können nach der Freigabe wieder beitreten
 - **AND** die authentifizierte Technik bleibt verbunden
 
-Prüfnachweis: `test/service.test.js` prüft Authentifizierung, IP-Sperre, Wiederverbindung und Freigabe (LT-07).
+#### Scenario: Mehrere Gäste wählen Sprachen unter derselben IP
+- **WHEN** Gäste unter derselben IP die Originalsprache oder eine Übersetzung auswählen
+- **THEN** die Technik sieht die Sprachen mit der Anzahl aktiver Sprachmeldungen, ohne dass die Originalsprache eine Übersetzung auslöst
+- **AND** Sprachwechsel, Abmeldungen und abgelaufene Sprachmeldungen aktualisieren die Übersicht
+
+Prüfnachweis: `test/service.test.js` prüft Authentifizierung, IP-Sperre, Wiederverbindung, Freigabe und Sprachmeldungen einschliesslich Originalsprache und Ablauf (LT-07).
