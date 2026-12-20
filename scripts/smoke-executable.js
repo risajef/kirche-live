@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { openSessions } from '../session-store.js';
+import { importSession } from '../session-archive.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temp = await mkdtemp(join(tmpdir(), 'kirche live test-'));
@@ -20,17 +22,42 @@ let stdout;
 try {
   await mkdir(install);
   await copyFile(join(root, 'dist', name), executable);
+  // Seed a saved live PCM clip, since demo recordings themselves have no audio.
+  const saved = openSessions(join(install, '.kirche-live', 'sessions.sqlite'));
+  const session = saved.create('de', 'MP3 smoke test');
+  const wave = Buffer.alloc(44 + 3200);
+  wave.write('RIFF', 0);
+  wave.writeUInt32LE(wave.length - 8, 4);
+  wave.write('WAVEfmt ', 8);
+  wave.writeUInt32LE(16, 16);
+  wave.writeUInt16LE(1, 20);
+  wave.writeUInt16LE(1, 22);
+  wave.writeUInt32LE(16000, 24);
+  wave.writeUInt32LE(32000, 28);
+  wave.writeUInt16LE(2, 32);
+  wave.writeUInt16LE(16, 34);
+  wave.write('data', 36);
+  wave.writeUInt32LE(3200, 40);
+  saved.addClip(session.id, 0, wave, .1);
+  saved.finishClip(session.id, 0, { index: 0, text: 'Hallo', translations: { en: 'Hello' }, hasAudio: true }, 5);
+  saved.saveSpeech(session.id, 0, 'en', { audio: wave, type: 'audio/wav' });
+  saved.close();
+
   await writeFile(join(install, '.env'), [
     'APP_MODE=demo',
     'HOST=127.0.0.1',
     'PORT=0',
     'PUBLIC_URL=https://kirche-live.example',
+    'FFMPEG_PATH=not-installed',
   ].join('\n'));
   await assert.rejects(promisify(execFile)(executable, ['--apply-update', join(temp, 'missing-job.json')], {
     cwd: temp, timeout: 5000,
   }), error => error.stderr.includes('ENOENT') && !error.killed);
   const overrides = new Set(['APP_MODE', 'HOST', 'PORT', 'PUBLIC_URL', 'OPERATOR_PASSWORD']);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !overrides.has(key.toUpperCase())));
+  // The executable cannot discover or invoke an external encoder via PATH.
+  for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
+  env.PATH = install;
   child = spawn(executable, { cwd: temp, env, stdio: ['ignore', 'pipe', 'inherit'] });
   stdout = createInterface({ input: child.stdout });
   closed = once(child, 'close');
@@ -100,7 +127,15 @@ try {
   const published = await request('/listen');
   assert.equal(published.status, 200);
   const sessionList = await request('/api/sessions', { headers: { Authorization: 'Bearer demo' } });
-  assert.deepEqual(await sessionList.json(), { sessions: [], selected: null });
+  const list = await sessionList.json();
+  assert.equal(list.sessions[0].id, session.id);
+  assert.equal(list.selected, null);
+  const exported = await request('/api/sessions/' + session.id + '/export', { headers: { Authorization: 'Bearer demo' } });
+  assert.equal(exported.status, 200, 'Standalone MP3 export without FFmpeg');
+  const archive = importSession(Buffer.from(await exported.arrayBuffer()), ['de'], ['de', 'en']);
+  assert.equal(archive.clips[0].caption.text, 'Hallo');
+  assert.ok(archive.clips[0].audio.length > 0);
+  assert.ok(archive.clips[0].speech[0].audio.length > 0);
 
   const room = await request('/api/room', {
     method: 'POST',

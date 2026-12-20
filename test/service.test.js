@@ -297,7 +297,7 @@ test('OS-08 portable session ZIP preserves all captions and playable MP3 tracks 
   const directory = await mkdtemp(join(tmpdir(), 'kirche-export-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, 'sessions.sqlite');
-  const env = { OPERATOR_PASSWORD: 'testing-password-long' };
+  const env = { OPERATOR_PASSWORD: 'testing-password-long', FFMPEG_PATH: join(directory, 'not-installed') };
   const headers = { Authorization: 'Bearer ' + env.OPERATOR_PASSWORD };
   const providers = {
     mode: 'live', sttName: 'STT', mtName: 'MT',
@@ -323,11 +323,7 @@ test('OS-08 portable session ZIP preserves all captions and playable MP3 tracks 
   assert.equal((await request(path + '/speech?index=0&language=en')).status, 200);
   await send(path + '/end');
 
-  // CI and desktop development use FFmpeg; installations without it receive a readable error.
-  if (spawnSync('ffmpeg', ['-version']).status !== 0) {
-    assert.equal((await request(exportPath, { headers })).status, 503);
-    return;
-  }
+  // The complete round trip must work even when FFMPEG_PATH is invalid.
   const exported = await request(exportPath, { headers });
   assert.equal(exported.status, 200);
   assert.equal(exported.headers.get('content-type'), 'application/zip');
@@ -338,7 +334,8 @@ test('OS-08 portable session ZIP preserves all captions and playable MP3 tracks 
   assert.deepEqual(decoded.clips[0].caption.translations, { en: 'Translation en' });
   assert.equal(decoded.clips[0].speech[0].language, 'en');
   assert.equal(decoded.clips[1].speech.length, 0);
-  for (const audio of [decoded.clips[0].audio, decoded.clips[1].audio, decoded.clips[0].speech[0].audio]) {
+  // Optional independent decoder verification, never a prerequisite for the round trip.
+  if (spawnSync('ffmpeg', ['-version']).status === 0) for (const audio of [decoded.clips[0].audio, decoded.clips[1].audio, decoded.clips[0].speech[0].audio]) {
     assert.equal(spawnSync('ffmpeg', ['-v', 'error', '-f', 'mp3', '-i', 'pipe:0', '-f', 'null', '-'], { input: audio }).status, 0);
   }
   const load = (body, authorization = headers) => request('/api/sessions/import', {

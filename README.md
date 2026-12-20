@@ -102,7 +102,7 @@ Stoppe die Aufnahme und wähle die gewünschte Sitzung. **Exportieren** lädt ei
 - `recording.mp3`: alle archivierten Originalabschnitte in Reihenfolge (keine zuvor verworfenen Stillen oder übersprungenen Abschnitte).
 - `tts/<Sprachcode>.mp3`: bereits serverseitig erzeugte und gespeicherte Vorlesedateien einer Sprache, in Abschnittsreihenfolge. Nicht erzeugte oder nur lokal im Browser vorgelesene Texte haben keine MP3-Datei. Es werden keine zusätzlichen kostenpflichtigen Cloud-Anfragen ausgelöst.
 
-Für die MP3-Konvertierung beim Export muss **FFmpeg mit libmp3lame** auf dem Serverrechner installiert und im PATH verfügbar sein (alternativ `FFMPEG_PATH` in `.env` auf die ausführbare Datei setzen). Der Import benötigt kein FFmpeg. Mit **Importieren** kannst du eine von Kirche Live exportierte ZIP wieder öffnen; sie wird als neue Sitzung angelegt. Vorhandene Sitzungen werden nicht überschrieben. Das Format unterstützt Archive bis 256 MiB. Importiere nur vertrauliche Aufnahmen, die du rechtmässig speichern und wiedergeben darfst.
+Die MP3-Codierung ist in Kirche Live eingebaut (LAME); weder Export noch Import benötigen FFmpeg, separate Programme oder einen zusätzlichen Download. Vorhandene MP3-Sprachausgaben werden ohne erneute Codierung übernommen. Version 2 des ZIP-Formats erlaubt verschiedene MP3-Bitraten innerhalb eines 24-kHz-Mono-Tracks; Kirche Live liest auch die bisherigen Version-1-Archive. Mit **Importieren** kannst du eine von Kirche Live exportierte ZIP wieder öffnen; sie wird als neue Sitzung angelegt. Vorhandene Sitzungen werden nicht überschrieben. Das Format unterstützt Archive bis 256 MiB. Importiere nur vertrauliche Aufnahmen, die du rechtmässig speichern und wiedergeben darfst.
 
 Beim Vorlesen in der Publikumsansicht verändert die automatische oder manuelle Geschwindigkeit das Tempo der Server-Sprachdateien bei gleichbleibender Tonhöhe.
 
@@ -159,3 +159,7 @@ npm test
 ```
 
 Die Tests prüfen Raumstart, Zugriffsschutz, Live-Ereignisse, QR-Code, Reihenfolge und Ausfallverhalten. Die Anbieteranfragen werden mit simulierten Antworten geprüft, einschließlich der Verarbeitung von Groq-Transkripten bis zum Untertitel. Für einen API-Probelauf werden gültige Zugangsdaten benötigt. [MAI Fast Transcription](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe) · [Azure Translator REST](https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/how-to/use-rest-api)
+
+### MP3-Encoder: Quellcode und Neuaufbau
+
+Die Desktop-EXE enthält den unveränderten JavaScript-Encoder [@breezystack/lamejs 1.2.7](https://github.com/shijinyu/lamejs/tree/1fb0ef5fa177413107e2e107d054a9b994e3f79c) (LGPL-3.0, basierend auf [LAME](https://lame.sourceforge.net/)). Lizenztexte stehen in `licenses/` und im Distributionspaket in `THIRD-PARTY-LICENSES.txt`. Zum Neuaufbauen mit einem eigenen oder geänderten kompatiblen Encoder: Repository auschecken, `npm ci` ausführen, das Modul `@breezystack/lamejs` in `node_modules` durch die gewünschte Version ersetzen und mit Node.js 26 `npm run build:exe` ausführen. Die Anwendung und die vollständigen Build-Skripte sind in diesem Repository verfügbar.

@@ -1,5 +1,5 @@
 // Portable, versioned ZIP with stored entries (MP3 is already compressed).
-import { spawn } from 'node:child_process';
+import { encodeArchiveMp3, isArchiveMp3 } from './mp3-encoder.js';
 import { crc32 } from 'node:zlib';
 
 export const maxArchiveBytes = 256 * 1024 * 1024;
@@ -71,59 +71,12 @@ function unzip(file) {
   return files;
 }
 
-// Each encoded chunk consists of independent CBR MP3 frames, without tags or
-// a Xing header. Concatenating chunks therefore produces an ordinary MP3 track,
-// while the manifest's byte ranges allow independent playback after import.
-function normalizedMp3(data) {
-  if (!data.length || data.length % 192) return false;
-  for (let i = 0; i < data.length; i += 192) {
-    if (data[i] !== 0xff || (data[i + 1] & 0xfe) !== 0xf2 ||
-        data[i + 2] !== 0x84 || (data[i + 3] & 0xc0) !== 0xc0) return false;
-  }
-  return true;
-}
-
-async function mp3(audio, type, ffmpeg, signal) {
-  const input = Buffer.from(audio);
-  if (type === 'audio/mpeg' && normalizedMp3(input)) return input;
-  signal?.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const child = spawn(ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error',
-      '-protocol_whitelist', 'pipe', '-f', type === 'audio/mpeg' ? 'mp3' : 'wav', '-i', 'pipe:0',
-      '-map', '0:a:0', '-ac', '1', '-ar', '24000', '-c:a', 'libmp3lame', '-b:a', '64k',
-      '-write_xing', '0', '-id3v2_version', '0', '-f', 'mp3', 'pipe:1'],
-    { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, signal });
-    const chunks = [];
-    let size = 0;
-    const timer = setTimeout(() => child.kill(), 30_000);
-    child.stdin.on('error', () => {});
-    child.stdout.on('data', chunk => {
-      size += chunk.length;
-      if (size > 2 * 1024 * 1024) child.kill();
-      else chunks.push(chunk);
-    });
-    child.on('error', error => {
-      clearTimeout(timer);
-      reject(Object.assign(new Error(error.code === 'ENOENT'
-        ? 'Für den MP3-Export muss FFmpeg installiert und im PATH verfügbar sein.'
-        : 'MP3-Konvertierung fehlgeschlagen.'), { status: 503 }));
-    });
-    child.on('close', code => {
-      clearTimeout(timer);
-      const data = Buffer.concat(chunks);
-      if (code === 0 && normalizedMp3(data)) resolve(data);
-      else reject(Object.assign(new Error('MP3-Konvertierung fehlgeschlagen.'), { status: 422 }));
-    });
-    child.stdin.end(input);
-  });
-}
-
-export async function exportSession(store, saved, { ffmpeg = 'ffmpeg', signal } = {}) {
+export async function exportSession(store, saved, { signal } = {}) {
   const tracks = new Map();
   let total = 0;
   async function append(name, audio, type) {
     if (!audio?.length) return null;
-    const data = await mp3(audio, type, ffmpeg, signal);
+    const data = await encodeArchiveMp3(audio, type, signal);
     total += data.length;
     if (total > maxArchiveBytes) throw tooLarge();
     if (!tracks.has(name)) tracks.set(name, { chunks: [], size: 0 });
@@ -145,7 +98,7 @@ export async function exportSession(store, saved, { ffmpeg = 'ffmpeg', signal } 
     }
     clips.push({ index: clip.idx, seconds: clip.seconds, characters: clip.characters, caption, recording, speech });
   }
-  const manifest = { format: 'kirche-live-session', version: 1,
+  const manifest = { format: 'kirche-live-session', version: 2,
     session: { title: saved.title, source: saved.source, created: saved.created, updated: saved.updated, languages: saved.languages },
     clips };
   const files = new Map([['session.json', Buffer.from(JSON.stringify(manifest, null, 2))]]);
@@ -168,7 +121,7 @@ export function importSession(file, sources, languages) {
   const session = manifest?.session;
   const validLanguages = list => Array.isArray(list) && list.length <= languages.length &&
     new Set(list).size === list.length && list.every(code => languages.includes(code));
-  if (manifest?.format !== 'kirche-live-session' || manifest.version !== 1 || !object(session) ||
+  if (manifest?.format !== 'kirche-live-session' || ![1, 2].includes(manifest.version) || !object(session) ||
       !sources.includes(session.source) || !validText(session.title, 120) ||
       !integer(session.created, 8.64e15) || !integer(session.updated, 8.64e15) ||
       !validLanguages(session.languages) || !Array.isArray(manifest.clips) || manifest.clips.length > 100_000) throw invalid();
@@ -178,7 +131,7 @@ export function importSession(file, sources, languages) {
     if (!data || !object(range) || range.offset !== offset || !integer(range.length, 2 * 1024 * 1024) ||
         !range.length || offset + range.length > data.length) throw invalid();
     const chunk = data.subarray(offset, offset + range.length);
-    if (!normalizedMp3(chunk)) throw invalid();
+    if (!isArchiveMp3(chunk, manifest.version)) throw invalid();
     offsets.set(name, offset + range.length);
     return chunk;
   }

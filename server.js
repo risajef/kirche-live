@@ -487,7 +487,7 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
         response.on('close', abort);
         archiveBusy = true;
         try {
-          const file = await exportSession(sessions, saved, { ffmpeg: env.FFMPEG_PATH || 'ffmpeg', signal: controller.signal });
+          const file = await exportSession(sessions, saved, { signal: controller.signal });
           if (!response.destroyed) {
             response.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': file.length,
               'Content-Disposition': 'attachment; filename="kirche-live-' + id + '.zip"', 'Cache-Control': 'no-store' });

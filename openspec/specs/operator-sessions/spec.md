@@ -75,7 +75,7 @@ The browser host settings SHALL offer an OpenAI preset with one API key and an A
 - **THEN** each preset's stored credentials remain available and the new choice supplies the defaults for subsequent recordings
 
 ### Requirement: OS-08 Portables Sitzungsarchiv
-Die authentifizierte Technikansicht SHALL eine pausierte Übersetzungssitzung als ZIP mit versionierter JSON-Datei (Metadaten, geordnete Transkripte und Übersetzungen), Originalton als MP3 und bereits gespeicherten Vorlesedateien als MP3 je Sprache exportieren. Die JSON-Datei SHALL die MP3-Bytebereiche den einzelnen Abschnitten zuordnen. Der Export MUST keine zusätzlichen Cloud-Anfragen auslösen.
+Die authentifizierte Technikansicht SHALL eine pausierte Übersetzungssitzung als ZIP mit versionierter JSON-Datei (Metadaten, geordnete Transkripte und Übersetzungen), Originalton als MP3 und bereits gespeicherten Vorlesedateien als MP3 je Sprache exportieren. Die JSON-Datei SHALL die MP3-Bytebereiche den einzelnen Abschnitten zuordnen. Der Export MUST keine zusätzlichen Cloud-Anfragen auslösen und ohne FFmpeg oder andere zusätzlich installierte Programme funktionieren. Vorhandene MP3-Sprachausgaben SHALL ohne erneute Codierung übernommen werden. Der Import SHALL sowohl die bisherige Archivversion 1 als auch Version 2 lesen.
 
 #### Scenario: Export in ein extern lesbares Archiv
 - **WHEN** die Technik eine Sitzung mit Aufnahme, Übersetzungen und gespeicherten Vorlesedateien exportiert
@@ -91,4 +91,4 @@ Die authentifizierte Technikansicht SHALL eine pausierte Übersetzungssitzung al
 - **WHEN** das Archiv beschädigt, zu gross (über 256 MiB) oder nicht unterstützt ist, oder eine Aufnahme läuft
 - **THEN** der Import wird abgelehnt, ohne eine unvollständige Sitzung anzulegen
 
-Prüfnachweis: `test/service.test.js` (OS-08) prüft Authentifizierung, MP3-Decodierung, Export/Import/Re-Export, beschädigte Archive und Fortsetzen.
+Prüfnachweis: `test/service.test.js` (OS-08) prüft Authentifizierung, Export/Import/Re-Export ohne FFmpeg, beschädigte Archive und Fortsetzen. `test/mp3-encoder.test.js` prüft beide WAV-Abtastraten, MP3-Übernahme sowie Archivversion 1 und 2; `scripts/smoke-executable.js` prüft den MP3-Export mit der alleinstehenden EXE und isoliertem PATH auf Windows und Linux.
