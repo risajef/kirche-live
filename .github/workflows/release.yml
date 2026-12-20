@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    branches: ['release/v0.12.1']
 
 permissions:
   contents: read
@@ -57,14 +58,25 @@ jobs:
           umask 077
           printf '%s\n' "$DESKTOP_UPDATE_SIGNING_KEY" > "$key"
           tar -xzf release/kirche-live-linux-x64.tar.gz -C "$RUNNER_TEMP" kirche-live
-          node scripts/sign-desktop-update.js "${GITHUB_REF_NAME#v}" "$key" release \
+          tag="${GITHUB_REF_NAME##*/}"
+          node scripts/sign-desktop-update.js "${tag#v}" "$key" release \
             "$RUNNER_TEMP/kirche-live" artifacts/kirche-live-windows-x64/kirche-live.exe
       - name: Upload and publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          tag="$GITHUB_REF_NAME"
+          tag="${GITHUB_REF_NAME##*/}"
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            existing=$(git ls-remote origin "refs/tags/$tag" | cut -f1)
+            if [[ -z "$existing" ]]; then
+              git tag "$tag" "$GITHUB_SHA"
+              git push origin "refs/tags/$tag"
+            elif [[ "$existing" != "$GITHUB_SHA" ]]; then
+              echo "Tag $tag already points to another commit." >&2
+              exit 1
+            fi
+          fi
           assets=(
             release/kirche-live-android.apk
             release/kirche-live-windows-x64.zip
@@ -85,6 +97,13 @@ jobs:
           - **Android 8 or newer**. Install the APK on the host phone. Set the cloud providers and API keys in the app before starting a room. The APK uses the Kirche Live release signing key.
           - **Windows x64**. Extract the ZIP and run `kirche-live.exe`. The executable is unsigned.
           - **Linux x64**. Extract the `.tar.gz` and run `./kirche-live` on a glibc-based distribution.
+
+          ## New in v0.12.1
+
+          - MP3 session export works directly from the standalone Windows and Linux executables, without FFmpeg or PATH configuration.
+          - Existing MP3 speech files are retained without re-encoding; older session ZIPs still import.
+          - The executable smoke test verifies actual MP3 exports with an isolated PATH.
+          - Windows: for manual installation, replace only the executable in your existing installation directory, retaining settings and session data.
 
           Use the app’s translation comparison to test Azure Translator against a configurable LLM. All platforms support a configurable OpenAI-compatible transcription endpoint.
 
