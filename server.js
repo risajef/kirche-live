@@ -34,6 +34,7 @@ const assets = {
   '/meeting-audio.js': ['meeting-audio.js', 'text/javascript'],
   '/meeting-live-segments.js': ['meeting-live-segments.js', 'text/javascript'],
   '/meeting-import.js': ['meeting-import.js', 'text/javascript'],
+  '/read-along.js': ['read-along.js', 'text/javascript'],
   '/mediabunny.mjs': ['mediabunny.mjs', 'text/javascript'],
   '/app.js': ['app.js', 'text/javascript'],
   '/capture.js': ['capture.js', 'text/javascript'],
@@ -138,6 +139,37 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
   let restarting = false;
   const meetingRecordings = new Map();
   const listeners = new Set();
+  const guestConnections = new Map();
+
+  function clientIp(request) {
+    return request.socket.remoteAddress?.replace(/^::ffff:/, '') || 'unbekannt';
+  }
+
+  function guestStream(request, response, current, connections) {
+    const ip = clientIp(request);
+    if (current?.blockedVisitors?.has(ip)) {
+      send(response, 'removed', {});
+      response.end();
+      return;
+    }
+    guestConnections.set(response, { ip, connections });
+    response.on('close', () => guestConnections.delete(response));
+  }
+
+  function visitors(current) {
+    const ips = new Map();
+    for (const [response, { ip, connections }] of guestConnections) {
+      if (connections === current.clients || (current.persistent && connections === listeners)) {
+        if (!response.writableEnded) ips.set(ip, (ips.get(ip) || 0) + 1);
+      }
+    }
+    for (const lease of current.audience?.values() || []) {
+      if (lease.language && lease.expiresAt > Date.now() && !ips.has(lease.ip)) ips.set(lease.ip, 0);
+    }
+    return [...new Set([...ips.keys(), ...current.blockedVisitors])].sort().map(ip => ({
+      ip, connections: ips.get(ip) || 0, blocked: current.blockedVisitors.has(ip),
+    }));
+  }
 
   function activeLanguages(current) {
     const leases = current.audience?.values() ?? [];
@@ -164,6 +196,7 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
   }
 
   function send(response, event, data) {
+    if (response.writableEnded) return;
     if (response.writableLength > 128_000) return response.destroy();
     response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   }
@@ -222,11 +255,13 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     }
   }, 10_000).unref();
 
-  function auth(request) {
+  function authorized(request) {
     const authorization = request.headers.authorization || '';
-    if (!authorization.startsWith('Bearer ') || !timingSafeEqual(digest(authorization.slice(7)), password)) {
-      throw new HttpError(401, 'Das Kennwort stimmt nicht.');
-    }
+    return authorization.startsWith('Bearer ') && timingSafeEqual(digest(authorization.slice(7)), password);
+  }
+
+  function auth(request) {
+    if (!authorized(request)) throw new HttpError(401, 'Das Kennwort stimmt nicht.');
   }
 
   function config() {
@@ -265,13 +300,14 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
         id: saved.id, title: saved.title, source: saved.source, persistent: true, recording: false, status: 'live',
         targets: translationLanguages.filter(code => code !== saved.source), languages: new Set(saved.languages), activeLanguages: [],
         index: saved.nextIndex, seconds: saved.seconds, characters: saved.characters,
-        audience: new Map(), captions: sessions.recent(saved.id), clients: new Set(), controller: new AbortController(),
+        audience: new Map(), blockedVisitors: new Set(), operatorTicket: randomBytes(32).toString('hex'),
+        captions: sessions.recent(saved.id), clients: new Set(), controller: new AbortController(),
         guestSpeech: providers?.guestSpeech, savedSpeech: sessions.hasSpeech(saved.id),
         guestSpeechJobs: 0, captionAudio: new WeakMap(), speechInProgress: new Map(),
       };
       for (const client of listeners) send(client, 'state', snapshot(room));
     }
-    return { ...snapshot(room), title: room.title };
+    return { ...snapshot(room), title: room.title, operatorTicket: room.operatorTicket };
   }
 
   function chooseProviders({ sttProvider, mtProvider }) {
@@ -342,7 +378,8 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('Permissions-Policy', 'microphone=(self)');
     response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
-    const path = new URL(request.url, 'http://localhost').pathname;
+    const url = new URL(request.url, 'http://localhost');
+    const path = url.pathname;
     const method = request.method;
     if (path === '/protocol' || path === '/api/meetings' || path.startsWith('/api/meetings/')) {
       if (!meetings || !localRequest(request)) throw new HttpError(404, 'Diese Ansicht ist nur am Gastgebergerät verfügbar.');
@@ -382,6 +419,8 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     if (method === 'GET' && path === '/api/live/events') {
       if (listeners.size >= 250) throw new HttpError(503, 'Die Teilnehmergrenze ist erreicht.');
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' });
+      guestStream(request, response, room, listeners);
+      if (response.writableEnded) return;
       send(response, 'state', room?.persistent ? snapshot(room) : { status: 'waiting' });
       listeners.add(response);
       response.on('close', () => listeners.delete(response));
@@ -397,7 +436,7 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
       auth(request);
       if (method === 'GET') {
         return json(response, 200, {
-          sessions: sessions.list(), selected: room?.persistent ? { ...snapshot(room), title: room.title } : null,
+          sessions: sessions.list(), selected: room?.persistent ? { ...snapshot(room), title: room.title, operatorTicket: room.operatorTicket } : null,
         });
       }
       const { source, title } = await parseInput(request);
@@ -530,16 +569,44 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
         index: 0, seconds: 0, characters: 0,
         ...chooseProviders(settings),
         guestSpeech: providers.guestSpeech, guestSpeechJobs: 0, captionAudio: new WeakMap(),
-        audience: audienceTranslation ? new Map() : undefined,
+        audience: audienceTranslation ? new Map() : undefined, blockedVisitors: new Set(), operatorTicket: randomBytes(32).toString('hex'),
         status: 'live', touched: Date.now(), deadline: Date.now() + maxMinutes * 60_000,
         clients: new Set(), controller: new AbortController(), captions: [], busy: false,
       };
-      return json(response, 201, snapshot(room));
+      return json(response, 201, { ...snapshot(room), operatorTicket: room.operatorTicket });
     }
 
-    const match = /^\/api\/room\/([a-f0-9]{32})\/(events|qr|speech|clip|end|ping|audience|record|transcript)$/.exec(path);
+    const match = /^\/api\/room\/([a-f0-9]{32})\/(events|qr|speech|clip|end|ping|audience|record|transcript|visitors)$/.exec(path);
     if (!match) throw new HttpError(404, 'Seite nicht gefunden.');
     const [, id, action] = match;
+    if (action === 'visitors') {
+      auth(request);
+      const current = room?.id === id ? room : null;
+      if (!current) throw new HttpError(404, 'Diese Sitzung ist beendet.');
+      if (method === 'GET') return json(response, 200, { visitors: visitors(current) });
+      if (method !== 'POST') throw new HttpError(405, 'Methode nicht erlaubt.');
+      const { ip, blocked } = await parseInput(request);
+      if (room !== current) throw new HttpError(409, 'Wähle die Sitzung erneut aus.');
+      if (typeof ip !== 'string' || typeof blocked !== 'boolean' || !visitors(current).some(visitor => visitor.ip === ip)) {
+        throw new HttpError(400, 'Unbekannter Besucher.');
+      }
+      if (blocked) {
+        current.blockedVisitors.add(ip);
+        for (const [client, connection] of guestConnections) {
+          if (connection.ip === ip && (connection.connections === current.clients ||
+              (current.persistent && connection.connections === listeners))) {
+            send(client, 'removed', {});
+            connection.connections.delete(client);
+            client.end();
+          }
+        }
+        for (const [listener, lease] of current.audience || []) {
+          if (lease.ip === ip) current.audience.delete(listener);
+        }
+        publishAudience(current);
+      } else current.blockedVisitors.delete(ip);
+      return json(response, 200, { visitors: visitors(current) });
+    }
     const publicAction = ['events', 'qr', 'speech', 'transcript'].includes(action);
     if (method !== (publicAction ? 'GET' : 'POST')) throw new HttpError(405, 'Methode nicht erlaubt.');
     if (!publicAction && action !== 'audience') auth(request);
@@ -547,6 +614,8 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
     if (action === 'events') {
       if (current?.clients.size >= 250) throw new HttpError(503, 'Die Teilnehmergrenze ist erreicht.');
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' });
+      if (!current || url.searchParams.get('operator') !== current.operatorTicket) guestStream(request, response, current, current?.clients);
+      if (response.writableEnded) return;
       send(response, 'state', current ? snapshot(current) : { status: 'ended' });
       if (!current) return response.end();
       current.clients.add(response);
@@ -554,6 +623,9 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
       return;
     }
     if (!current) throw new HttpError(404, 'Dieser Gottesdienst ist beendet.');
+    if ((publicAction || action === 'audience') && current.blockedVisitors.has(clientIp(request)) && !authorized(request)) {
+      throw new HttpError(403, 'Die Technik hat diesen Besucher entfernt.');
+    }
     if (action === 'transcript') {
       if (!current.persistent) throw new HttpError(404, 'Für diesen Raum ist kein Archiv verfügbar.');
       return json(response, 200, { captions: sessions.transcript(id) });
@@ -673,6 +745,7 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
         throw new HttpError(400, 'Ungültige Sprachmeldung.');
       }
       if (current.controller.signal.aborted) throw new HttpError(410, 'Der Gottesdienst wurde beendet.');
+      if (current.blockedVisitors.has(clientIp(request))) throw new HttpError(403, 'Die Technik hat diesen Besucher entfernt.');
       const { listener, language, sequence } = input || {};
       if (typeof listener !== 'string' || !/^[a-f0-9]{32}$/.test(listener) ||
           (language !== null && !current.targets.includes(language)) || !Number.isSafeInteger(sequence) || sequence < 1) {
@@ -687,7 +760,7 @@ export function buildServer(env = process.env, providers, credentialsFile, sessi
       if (!previous && current.audience.size >= 500) throw new HttpError(503, 'Die Teilnehmergrenze ist erreicht.');
       const fromIndex = language === null ? null : previous?.language === language ? previous.fromIndex
         : Math.max(current.index, (current.inFlightIndex ?? -1) + 1);
-      current.audience.set(listener, { language, sequence, fromIndex, expiresAt: now + audienceLeaseMs });
+      current.audience.set(listener, { language, sequence, fromIndex, expiresAt: now + audienceLeaseMs, ip: clientIp(request) });
       if (current.persistent && language && !current.languages.has(language)) {
         current.languages.add(language);
         sessions.languages(id, [...current.languages]);

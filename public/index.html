@@ -112,6 +112,12 @@
         </dl>
         <p id="providers" class="sr-only"></p>
       </section>
+      <details class="card monitor" id="visitor-panel" hidden>
+        <summary>Besucher verwalten</summary>
+        <p class="fine">Eine entfernte IP-Adresse bleibt für diese Sitzung gesperrt, bis sie wieder zugelassen wird.</p>
+        <ul id="visitors" class="visitor-list"></ul>
+        <p id="visitor-message" class="fine" role="status"></p>
+      </details>
       <details class="card monitor credentials" id="provider-credentials" hidden>
         <summary>Anbieterschlüssel</summary>
         <form id="credentials-form" autocomplete="off" hidden>
@@ -205,6 +211,16 @@
             <ul id="guest-language-matches" aria-label="Passende Sprachen" hidden></ul>
           </div>
           <button id="speak" type="button" class="secondary" aria-pressed="false" hidden>Vorlesen einschalten</button>
+          <div>
+            <label for="speech-speed">Vorlesetempo</label>
+            <select id="speech-speed">
+              <option value="auto">Automatisch (bis 1,5×)</option>
+              <option value="1">Normal (1×)</option>
+              <option value="1.25">1,25×</option>
+              <option value="1.5">1,5×</option>
+              <option value="1.75">1,75×</option>
+            </select>
+          </div>
         </div>
         <p id="guest-language-empty" class="fine" role="status" hidden>Keine passende Sprache gefunden.</p>
         <p id="speech-status" class="fine" role="status" hidden></p>

@@ -1,5 +1,6 @@
 import { languages } from './languages.js';
 import { audioFrameSize, audioSampleRate, SpeechSegments } from './segments.js';
+import { readingRate } from './read-along.js';
 
 const maxAudioFileBytes = 50 * 1024 * 1024;
 
@@ -29,8 +30,9 @@ async function api(path, options) {
   return response.json();
 }
 
-function subscribe(id, handlers) {
-  const events = new EventSource(id ? `/api/room/${id}/events` : '/api/live/events');
+function subscribe(id, handlers, operatorTicket) {
+  const path = id ? `/api/room/${id}/events` : '/api/live/events';
+  const events = new EventSource(operatorTicket ? `${path}?operator=${operatorTicket}` : path);
   for (const [type, handler] of Object.entries(handlers)) {
     events.addEventListener(type, event => handler(JSON.parse(event.data)));
   }
@@ -486,6 +488,49 @@ async function operator() {
     byId('session-languages').textContent = names(previous);
   }
 
+  const visitorPanel = byId('visitor-panel');
+  let visitorTimer;
+
+  function watchVisitors(room) {
+    clearInterval(visitorTimer);
+    visitorPanel.hidden = !room;
+    if (!room) return;
+    const list = byId('visitors');
+    list.replaceChildren();
+    const stillSelected = () => room === (currentSession || active);
+    const renderVisitors = ({ visitors }) => {
+      if (!stillSelected()) return;
+      list.replaceChildren(...visitors.map(({ ip, connections, blocked }) => {
+        const row = document.createElement('li');
+        const label = document.createElement('span');
+        label.textContent = `${ip} · ${blocked ? 'Entfernt' : `${connections} verbunden`}`;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'secondary';
+        button.textContent = blocked ? 'Wieder zulassen' : 'Entfernen';
+        button.onclick = async () => {
+          button.disabled = true;
+          try {
+            renderVisitors(await request(room, 'visitors', {
+              headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ip, blocked: !blocked }),
+            }));
+          } catch (error) { notice('visitor-message', error.message); }
+          finally { button.disabled = false; }
+        };
+        row.append(label, button);
+        return row;
+      }));
+      notice('visitor-message', visitors.length ? '' : 'Keine Besucher verbunden.');
+    };
+    const refresh = () => {
+      if (!stillSelected()) return;
+      api(`/api/room/${room.id}/visitors`, { headers: { Authorization: room.authorization } })
+        .then(renderVisitors).catch(error => { if (stillSelected()) notice('visitor-message', error.message); });
+    };
+    refresh();
+    visitorTimer = setInterval(refresh, 5000);
+  }
+
   function showSessions(sessions, id) {
     sessionSelect.replaceChildren(new Option('Sitzung wählen', ''), ...sessions.map(item =>
       new Option(`${item.title} · ${flags[item.source]} ${languages[item.source][0]} · ${item.clips} Abschn.`, item.id)));
@@ -509,6 +554,7 @@ async function operator() {
 
   function watchSession(room, persistent) {
     events?.close();
+    watchVisitors(room);
     events = subscribe(room.id, {
       state: data => {
         if (data.status !== 'live') {
@@ -524,7 +570,7 @@ async function operator() {
         showAudience({ active: data.activeLanguages, languages: data.languages });
         room.canSpeakOnServer = data.canSpeakOnServer;
         if (persistent) {
-          api(`/api/room/${room.id}/transcript`).then(({ captions }) => {
+          api(`/api/room/${room.id}/transcript`, { headers: { Authorization: room.authorization } }).then(({ captions }) => {
             if (room === currentSession) mergeArchive(room, captions);
           }).catch(() => {});
         } else if (!room.fileController) mergeArchive(room, data.captions);
@@ -536,7 +582,7 @@ async function operator() {
       caption: caption => { if (!room.fileController) appendResult(room, caption); },
       audience: showAudience,
       usage,
-    });
+    }, room.operatorTicket);
     events.onerror = () => { if (active) notice('operator-message', 'Die Anzeige verbindet sich erneut.'); };
   }
 
@@ -623,6 +669,7 @@ async function operator() {
     if (active) active.fileController = undefined;
     active = null;
     if (!currentSession) events?.close();
+    if (!currentSession) watchVisitors(null);
     clearInterval(heartbeat);
     releaseMicrophone();
     for (const id of ['sample', 'stop', 'meter-panel', 'file-progress']) byId(id).hidden = true;
@@ -748,7 +795,7 @@ async function operator() {
         const path = original ? `/api/sessions/${room.id}/audio/${caption.index}`
           : `/api/room/${room.id}/speech?${new URLSearchParams({ index: caption.index, language })}`;
         const response = await fetch(path, {
-          headers: original ? { Authorization: room.authorization } : undefined,
+          headers: { Authorization: room.authorization },
           signal: AbortSignal.any([current.controller.signal, AbortSignal.timeout(35_000)]),
         });
         if (!response.ok) throw new Error(unavailable);
@@ -1014,7 +1061,7 @@ async function operator() {
       const data = saved ? await request(saved, 'record', options) : await api('/api/room', {
         method: 'POST', ...options, headers: { ...options.headers, Authorization: authorization },
       });
-      const room = saved || { id: data.id, authorization, source: data.source, pending: 0, results: [] };
+      const room = saved || { id: data.id, authorization, source: data.source, operatorTicket: data.operatorTicket, pending: 0, results: [] };
       room.index = data.nextIndex;
       room.recordingVersion = (room.recordingVersion || 0) + 1;
       room.pending = 0;
@@ -1156,6 +1203,7 @@ function guest() {
   const languageMatches = byId('guest-language-matches');
   const list = byId('captions');
   const speakButton = byId('speak');
+  const speedSelect = byId('speech-speed');
   const synth = window.speechSynthesis;
   let history = [];
   let roomId = guestId;
@@ -1298,17 +1346,50 @@ function guest() {
     markCaption();
   }
 
-  async function playServerSpeech(current, index) {
+  function playbackRate(current) {
+    const pending = history.filter(caption => caption.index >= current.nextIndex && readableText(caption, current.language)).length;
+    return readingRate(speedSelect.value, pending);
+  }
+
+  function updateRate(current) {
+    if (current?.node) current.node.playbackRate.value = playbackRate(current);
+  }
+
+  speedSelect.onchange = () => updateRate(playback);
+
+  async function fetchSpeech(current, index) {
     const { roomId, language, controller } = current;
     const query = new URLSearchParams({ index, language });
     const response = await fetch(`/api/room/${roomId}/speech?${query}`, {
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]),
     });
     if (!response.ok) throw new Error('Sprachausgabe nicht verfügbar');
-    const audio = await audioContext.decodeAudioData(await response.arrayBuffer());
+    return audioContext.decodeAudioData(await response.arrayBuffer());
+  }
+
+  function prefetchSpeech(current) {
+    if (!current?.server || !current.ready || current.controller.signal.aborted || current.prefetch) return;
+    const next = history.find(caption => caption.index >= current.nextIndex && readableText(caption, current.language));
+    if (!next) return;
+    const audio = fetchSpeech(current, next.index);
+    audio.catch(() => {});
+    current.prefetch = { index: next.index, audio };
+  }
+
+  async function playServerSpeech(current, index) {
+    const prefetched = current.prefetch;
+    current.prefetch = undefined;
+    const pending = prefetched?.index === index ? prefetched.audio.catch(() => {
+      current.controller.signal.throwIfAborted();
+      return fetchSpeech(current, index);
+    }) : fetchSpeech(current, index);
+    prefetchSpeech(current);
+    const audio = await pending;
+    const { controller } = current;
     controller.signal.throwIfAborted();
     const node = audioContext.createBufferSource();
     node.buffer = audio;
+    node.playbackRate.value = playbackRate(current);
     node.connect(audioContext.destination);
     current.node = node;
     try {
@@ -1328,6 +1409,7 @@ function guest() {
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.voice = current.voice;
       utterance.lang = current.voice.lang;
+      utterance.rate = playbackRate(current);
       const finish = () => {
         signal.removeEventListener('abort', finish);
         resolve();
@@ -1347,7 +1429,12 @@ function guest() {
   }
 
   async function readAvailable(current = playback) {
-    if (!current?.ready || current.playing || current !== playback) return;
+    if (!current?.ready || current !== playback) return;
+    if (current.playing) {
+      prefetchSpeech(current);
+      updateRate(current);
+      return;
+    }
     current.playing = true;
     const signal = current.controller.signal;
     try {
@@ -1487,6 +1574,20 @@ function guest() {
   };
 
   const events = subscribe(guestId, {
+    removed() {
+      roomLive = false;
+      clearInterval(audienceHeartbeat);
+      clearTimeout(languageTimer);
+      stopReading();
+      events.close();
+      history = [];
+      list.replaceChildren();
+      byId('guest-tools').hidden = true;
+      byId('empty').hidden = true;
+      status('Entfernt');
+      notice('guest-message', 'Die Technik hat diese Verbindung entfernt.');
+      notice('speech-status', '');
+    },
     state(data) {
       if (data.status !== 'live') {
         roomLive = false;

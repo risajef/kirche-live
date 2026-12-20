@@ -97,9 +97,52 @@ async function nextEvent(reader) {
   };
 }
 
+test('LT-07 operator can remove and release a visitor by IP without disconnecting the operator', async t => {
+  const password = 'testing-password-long';
+  const directory = await mkdtemp(join(tmpdir(), 'kirche-visitors-'));
+  const request = await serve(t, buildServer({ OPERATOR_PASSWORD: password }, {
+    mode: 'live', transcribe: async () => 'Hallo', translate: async () => ({ en: 'Hello' }),
+  }, undefined, join(directory, 'sessions.sqlite')));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const headers = { Authorization: `Bearer ${password}`, 'Content-Type': 'application/json' };
+  const room = await (await request('/api/sessions', { method: 'POST', headers, body: '{"source":"de"}' })).json();
+  const path = `/api/room/${room.id}`;
+  const guest = await request('/api/live/events');
+  const guestEvent = await nextEvent(guest.body.getReader());
+  const state = await guestEvent();
+  assert.equal(state.data.operatorTicket, undefined);
+  const operator = await request(`${path}/events?operator=${room.operatorTicket}`);
+  const operatorEvent = await nextEvent(operator.body.getReader());
+  assert.equal((await operatorEvent()).event, 'state');
+  assert.equal((await request(path + '/visitors')).status, 401);
+  const { visitors } = await (await request(path + '/visitors', { headers })).json();
+  assert.deepEqual(visitors, [{ ip: '127.0.0.1', connections: 1, blocked: false }]);
+  const ping = () => request(path + '/audience', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ listener: 'a'.repeat(32), language: 'en', sequence: 1 }),
+  });
+  assert.equal((await ping()).status, 200);
+  assert.equal((await guestEvent()).event, 'audience');
+  assert.equal((await operatorEvent()).event, 'audience');
+  const change = blocked => request(path + '/visitors', {
+    method: 'POST', headers, body: JSON.stringify({ ip: '127.0.0.1', blocked }),
+  });
+  assert.equal((await change(true)).status, 200);
+  assert.equal((await guestEvent()).event, 'removed');
+  assert.equal((await operatorEvent()).event, 'audience');
+  assert.equal((await ping()).status, 403);
+  assert.equal((await request(path + '/transcript')).status, 403);
+  assert.equal((await request(path + '/transcript', { headers })).status, 200);
+  const reconnect = await request(path + '/events');
+  assert.equal((await (await nextEvent(reconnect.body.getReader()))()).event, 'removed');
+  assert.equal((await change(false)).status, 200);
+  assert.equal((await ping()).status, 200);
+  const rejoined = await request(path + '/events');
+  assert.equal((await (await nextEvent(rejoined.body.getReader()))()).event, 'state');
+});
+
 test('OS-02–OS-04, LT-04 local sessions keep audio, language history and speech across pause and restart', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'kirche-sessions-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, 'sessions.sqlite');
   const legacyId = 'a'.repeat(32);
   const legacy = new DatabaseSync(database);
@@ -159,6 +202,7 @@ test('OS-02–OS-04, LT-04 local sessions keep audio, language history and speec
   assert.equal(saved.sessions[0].clips, 2);
 
   const second = await serve(t, buildServer(env, providers, undefined, database));
+  t.after(() => rm(directory, { recursive: true, force: true }));
   const restarted = await (await second('/api/sessions', { headers: authorization })).json();
   assert.equal(restarted.selected, null);
   assert.equal(restarted.sessions[0].id, id);
